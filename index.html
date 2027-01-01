@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Bonte Bende</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Feestspel voor het gezin: kies een figuur en speel tien minigames tegen elkaar.">
+<meta name="theme-color" content="#2b1b4d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="vlak">
+  <canvas id="spel" aria-label="Speelveld"></canvas>
+
+  <div id="hud" hidden>
+    <ul id="chips"></ul>
+    <b id="tijd" aria-label="Tijd over"></b>
+    <div id="roep" role="status"></div>
+  </div>
+  <div id="jij" aria-hidden="true" hidden><svg viewBox="0 0 48 56"><path d="M10 2H38Q46 2 46 10V27Q46 35 38 35H35L24 53 13 35H10Q2 35 2 27V10Q2 2 10 2Z"/><text x="24" y="26">jij</text></svg></div>
+  <div id="stuur" aria-label="Stuurvlak" hidden><div id="basis"><div id="knopje"></div></div></div>
+  <button id="actie" type="button" hidden><span id="actie-tekst"></span></button>
+
+  <section data-scherm="start" class="scherm rechts" hidden>
+    <div class="paneel">
+      <h1>Bonte Bende</h1>
+      <p>Tien minigames, een winnaar</p>
+      <button type="button" class="knop hoofd" data-doe="spelen">Spelen</button>
+      <button type="button" class="knop" id="geluid" data-doe="geluid"></button>
+      <small id="versie"></small>
+    </div>
+  </section>
+
+  <section data-scherm="kies" class="scherm rechts" hidden>
+    <div class="paneel">
+      <input id="naam" maxlength="12" placeholder="Je naam" aria-label="Je naam" autocomplete="off" enterkeyhint="done">
+      <div id="kies-figuren" class="figuren"></div>
+      <div class="rij">
+        <button type="button" class="knop" data-doe="terugStart">Terug</button>
+        <button type="button" class="knop hoofd" data-doe="gekozen">Dit ben ik</button>
+      </div>
+    </div>
+  </section>
+
+  <section data-scherm="modus" class="scherm rechts" hidden>
+    <div class="paneel">
+      <h2>Hoe ga je spelen?</h2>
+      <button type="button" class="knop hoofd" data-doe="maak">Kamer maken</button>
+      <button type="button" class="knop hoofd" data-doe="meedoen">Meedoen</button>
+      <button type="button" class="knop" data-doe="alleen">Alleen spelen</button>
+      <button type="button" class="knop" data-doe="terugKies">Terug</button>
+    </div>
+  </section>
+
+  <section data-scherm="wacht" class="scherm" hidden>
+    <div class="paneel">
+      <h2>Samen spelen</h2>
+      <p id="wacht-tekst" role="status"></p>
+      <div class="rij">
+        <button type="button" class="knop hoofd" id="wacht-ja" hidden></button>
+        <button type="button" class="knop" data-doe="stop">Terug</button>
+      </div>
+    </div>
+  </section>
+
+  <section data-scherm="lobby" class="scherm onder" hidden>
+    <div class="paneel breed">
+      <h2 id="lobby-kop"></h2>
+      <ul id="lobby-spelers" class="plekken"></ul>
+      <div id="lobby-figuren" class="figuren rijtje"></div>
+      <div class="rij">
+        <button type="button" class="knop" data-doe="stop">Terug</button>
+        <button type="button" class="knop hoofd" id="lobby-start" data-doe="start">Start</button>
+        <p id="lobby-wacht">De gastheer start het spel</p>
+      </div>
+    </div>
+  </section>
+
+  <section data-scherm="kaart" class="scherm" hidden>
+    <div class="paneel">
+      <small id="kaart-nr"></small>
+      <h2 id="kaart-titel"></h2>
+      <p id="kaart-uitleg"></p>
+      <p id="kaart-hoe" class="hoe"></p>
+      <ul id="kaart-wie" class="wie"></ul>
+      <div class="rij">
+        <button type="button" class="knop" data-doe="stop">Stoppen</button>
+        <button type="button" class="knop hoofd" id="kaart-klaar" data-doe="klaar"></button>
+      </div>
+    </div>
+  </section>
+
+  <section data-scherm="uitslag" class="scherm" hidden>
+    <div class="paneel">
+      <h2 id="uitslag-titel"></h2>
+      <table>
+        <thead><tr><th>Speler</th><th>Nu</th><th>Totaal</th><th>Plaats</th></tr></thead>
+        <tbody id="uitslag-lijst"></tbody>
+      </table>
+      <button type="button" class="knop hoofd" id="uitslag-verder" data-doe="klaar"></button>
+    </div>
+  </section>
+
+  <section data-scherm="rad" class="scherm" hidden>
+    <div class="paneel rad">
+      <canvas id="rad-wiel" aria-label="Bonusrad"></canvas>
+      <div class="rad-kant">
+        <small>Bonusrad</small>
+        <h2 id="rad-wie"></h2>
+        <button type="button" class="knop hoofd" id="rad-knop" data-doe="klaar">Draai!</button>
+        <p id="rad-tekst" role="status"></p>
+        <ul id="rad-stand"></ul>
+      </div>
+    </div>
+  </section>
+
+  <section data-scherm="eind" class="scherm onder" hidden>
+    <div class="paneel breed">
+      <h2 id="eind-kop"></h2>
+      <ul id="eind-lijst" class="wie"></ul>
+      <div class="rij">
+        <button type="button" class="knop" data-doe="stop">Stoppen</button>
+        <button type="button" class="knop hoofd" id="eind-nog" data-doe="nogEens">Nog een keer</button>
+        <p id="eind-wacht">De gastheer kan nog een potje starten</p>
+      </div>
+    </div>
+  </section>
+
+  <div id="melding" role="alert"></div>
+</main>
+
+<div id="draai"><p>Draai je toestel</p></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
