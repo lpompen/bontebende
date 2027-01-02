@@ -12,9 +12,9 @@ export const DUUR = Object.freeze({
 });
 const NUL = Object.freeze({ x: 0, y: 0, actie: false });
 
-// mensen: zoals maakPotje. Lege plekken zijn computers.
-export function maakVerloop(mensen, minigames, rnd = Math.random) {
-  const potje = maakPotje(mensen, minigames), vorige = {}, gereed = new Set();
+// mensen en aantal: zoals maakPotje. Computers vullen aan tot het aantal.
+export function maakVerloop(mensen, minigames, rnd = Math.random, aantal) {
+  const potje = maakPotje(mensen, minigames, aantal), vorige = {}, gereed = new Set();
   let fase, tijd, mg, staat, bots, punten = null, stand = potje.stand(), winnaar = null, rad = null;
 
   const naar = (f) => { fase = f; tijd = 0; gereed.clear(); };

@@ -1,41 +1,77 @@
-// Kleurenren: zes vlakken, elk met een eigen kleur en vorm. Sta op het gevraagde vlak als de tijd om is.
-// Goed = 1 punt, de eerste die er staat krijgt er 1 bij. Fout = even duizelig. De vlakken schuiven elke ronde.
+// Kleurenren: zes vlakken, elk met een eigen kleur en vorm. Ren naar de geroepen kleur. Wie als laatste aankomt krijgt
+// een strafpunt: elke beurt precies een speler, de minste strafpunten wint. Een beurt eindigt zodra op een na iedereen
+// er staat (met twee spelers dus bij de eerste); de tijdslimiet is alleen een vangnet. De vlakken schuiven elke beurt.
 import { Bouwer, glad, kistMateriaal, klok, maakEffecten, maakGrond, maakHorizon, maakPubliek, mix, ruis, spelerRing, stand, strooi, stukken, toeval, vormen, zetThema } from '../bouw.js';
 import { maakFiguur, figuurInfo, ruimOp } from '../figuren.js';
 
-export const meta = { id: 'kleurvlak', titel: 'Kleurenren', uitleg: 'Ren naar de kleur die je ziet!', duurSec: 45 };
+export const meta = { id: 'kleurvlak', titel: 'Kleurenren', uitleg: 'Ren naar de kleur die geroepen wordt. Wie als laatste aankomt krijgt een strafpunt.', duurSec: 45 };
 
 const KLEUREN = [ // naam, kleur, vorm (ook zonder kleur te herkennen)
   ['Rood', '#e5484d', 'rond'], ['Blauw', '#3b82f6', 'driehoek'], ['Geel', '#ffd21f', 'ster'],
   ['Groen', '#35b558', 'vierkant'], ['Paars', '#9b5de5', 'hart'], ['Oranje', '#ff8a1f', 'ruit'],
 ];
 const PLEKKEN = [[-5, -2.4], [0, -2.4], [5, -2.4], [-5, 2.4], [0, 2.4], [5, 2.4]];
-const HALF = [2.3, 2.15], SNELHEID = 6, PAUZE = 1.2, RONDEN = 10;
-const renTijd = (ronde) => Math.max(2.4, 3.8 - ronde * 0.16);
+// RONDEN beurten, en bij een gedeelde eerste plaats door tot er een alleen voor staat.
+// LAATSTE_START: na deze tijd begint er geen nieuwe beurt meer.
+const HALF = [2.3, 2.15], SNELHEID = 6, BEURT = 7, PAUZE = 1.8, RONDEN = 11, LAATSTE_START = 42;
 
 const opVlak = (s, plek) => Math.abs(s.x - PLEKKEN[plek][0]) <= HALF[0] && Math.abs(s.z - PLEKKEN[plek][1]) <= HALF[1];
 const doelPlek = (staat) => staat.vlakken.indexOf(staat.doel);
+// hoe ver je nog moet rennen tot de rand van het vlak
+const afstand = (s, plek) => Math.hypot(Math.max(0, Math.abs(s.x - PLEKKEN[plek][0]) - HALF[0]), Math.max(0, Math.abs(s.z - PLEKKEN[plek][1]) - HALF[1]));
+const kies = (a) => a[Math.floor(Math.random() * a.length)];
+// u = deel van de rondgang, beginnend links
+const opKring = (u, r) => [-Math.cos(u * 2 * Math.PI) * r, Math.sin(u * 2 * Math.PI) * r];
 
 function schud(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
 
+// Nooit dezelfde plek als net. Wie net laatste was staat ergens anders dan de rest: neem een plek die voor hem
+// ongeveer even ver is als gemiddeld voor de anderen (willekeurig uit de drie eerlijkste, zodat het niet te raden is).
+function nieuwePlek(staat, vorige) {
+  const vrij = [0, 1, 2, 3, 4, 5].filter((p) => p !== vorige), achter = staat.spelers.find((s) => s.id === staat.laatste);
+  if (!achter) return kies(vrij);
+  const scheef = (p) => Math.abs(staat.spelers.reduce((n, s) => n + (s === achter ? 0 : (afstand(achter, p) - afstand(s, p)) / (staat.spelers.length - 1)), 0));
+  return kies(vrij.sort((a, b) => scheef(a) - scheef(b)).slice(0, 3));
+}
+
 // vlakken[plek] = kleurnummer
 function nieuweRonde(staat) {
+  const plek = nieuwePlek(staat, staat.ronde ? doelPlek(staat) : -1);
+  staat.doel = kies([0, 1, 2, 3, 4, 5].filter((k) => !staat.ronde || k !== staat.doel));
+  staat.vlakken = schud([0, 1, 2, 3, 4, 5]);
+  const was = staat.vlakken.indexOf(staat.doel);
+  [staat.vlakken[was], staat.vlakken[plek]] = [staat.vlakken[plek], staat.vlakken[was]];
   staat.ronde += 1;
   staat.fase = 'ren';
-  staat.rest = renTijd(staat.ronde - 1);
-  staat.vlakken = schud([0, 1, 2, 3, 4, 5]);
-  staat.doel = Math.floor(Math.random() * 6);
+  staat.rest = BEURT;
+  staat.laatste = '';
   staat.tekst = `${KLEUREN[staat.doel][0]}!`;
-  for (const s of staat.spelers) { s.aankomst = null; s.raak = false; }
+  for (const s of staat.spelers) s.aankomst = null;
+}
+
+// De laatste: wie niet op het vlak staat en er het verst vanaf is; staat iedereen erop, dan wie het laatst kwam.
+function beoordeel(staat, plek) {
+  const maat = (s) => [s.aankomst ?? Infinity, afstand(s, plek), Math.hypot(s.x - PLEKKEN[plek][0], s.z - PLEKKEN[plek][1])];
+  const erger = (a, b) => { const p = maat(a), q = maat(b), i = p.findIndex((v, k) => v !== q[k]); return i < 0 ? 0 : q[i] - p[i]; };
+  const rij = [...staat.spelers].sort(erger), achter = kies(rij.filter((s) => erger(s, rij[0]) === 0));
+  achter.straf += 1;
+  staat.laatste = achter.id;
+  staat.tekst = `${achter.naam} is laatste!`;
+  staat.fase = 'uitslag';
+  staat.rest = PAUZE;
 }
 
 export function start(spelers) {
   const staat = {
-    t: 0, ronde: 0, fase: 'ren', rest: 0, doel: 0, vlakken: [], tekst: '',
-    spelers: spelers.map((s, i) => ({ ...s, x: -2.4 + i * 1.6, z: 0, kijk: 0, score: 0, versuft: 0, aankomst: null, raak: false })),
+    t: 0, ronde: 0, fase: 'ren', rest: 0, doel: 0, vlakken: [], tekst: '', laatste: '',
+    // vier op een rij; twee of drie op een kring, dan staat niemand dichter bij het midden
+    spelers: spelers.map((s, i) => {
+      const [x, z] = spelers.length === 4 ? [-2.4 + i * 1.6, 0] : opKring(i / spelers.length, 1.4);
+      return { ...s, x, z, kijk: 0, straf: 0, aankomst: null };
+    }),
   };
   nieuweRonde(staat);
   return staat;
@@ -45,7 +81,6 @@ export function stap(staat, invoer, dt) {
   staat.t += dt;
   staat.rest -= dt;
   for (const s of staat.spelers) {
-    if (s.versuft > 0) { s.versuft = Math.max(0, s.versuft - dt); continue; }
     const { x, y } = invoer[s.id], n = Math.max(1, Math.hypot(x, y));
     s.x = Math.max(-7.4, Math.min(7.4, s.x + x / n * SNELHEID * dt));
     s.z = Math.max(-4.5, Math.min(4.5, s.z - y / n * SNELHEID * dt));
@@ -53,7 +88,7 @@ export function stap(staat, invoer, dt) {
   }
   // zacht uit elkaar duwen; eerst alles optellen en dan pas verplaatsen, anders maakt de volgorde van spelers uit
   const opzij = staat.spelers.map(() => [0, 0]);
-  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+  for (let i = 0; i < staat.spelers.length; i++) for (let j = i + 1; j < staat.spelers.length; j++) {
     const a = staat.spelers[i], b = staat.spelers[j], dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
     if (d >= 1.2 || d === 0) continue;
     const duw = (1.2 - d) / 2 / d;
@@ -63,33 +98,27 @@ export function stap(staat, invoer, dt) {
   if (staat.fase === 'ren') {
     const plek = doelPlek(staat);
     for (const s of staat.spelers) s.aankomst = opVlak(s, plek) ? (s.aankomst ?? staat.t) : null;
-    if (staat.rest <= 0) {
-      const goed = staat.spelers.filter((s) => s.aankomst !== null);
-      const eerste = Math.min(...goed.map((s) => s.aankomst));
-      for (const s of staat.spelers) {
-        s.raak = s.aankomst !== null;
-        if (s.raak) s.score += s.aankomst === eerste ? 2 : 1;
-        else s.versuft = PAUZE + 0.5;
-      }
-      staat.fase = 'uitslag';
-      staat.rest = PAUZE;
-    }
-  } else if (staat.rest <= 0 && staat.ronde < RONDEN) nieuweRonde(staat);
+    // ook aan het eind van de speeltijd: een begonnen beurt levert altijd een strafpunt op
+    if (staat.spelers.filter((s) => s.aankomst !== null).length >= staat.spelers.length - 1 || staat.rest <= 0 || staat.t >= meta.duurSec) beoordeel(staat, plek);
+  } else if (staat.rest <= 0 && !klaar(staat)) nieuweRonde(staat);
   return staat;
 }
 
-export const klaar = (staat) => staat.t >= meta.duurSec || (staat.ronde >= RONDEN && staat.fase === 'uitslag' && staat.rest <= 0);
+export const klaar = (staat) => staat.t >= meta.duurSec || (staat.fase === 'uitslag' && staat.rest <= 0
+  && (staat.t >= LAATSTE_START || (staat.ronde >= RONDEN && rangorde(staat)[0].length === 1)));
 
 export function rangorde(staat) {
-  const scores = [...new Set(staat.spelers.map((s) => s.score))].sort((a, b) => b - a);
-  return scores.map((n) => staat.spelers.filter((s) => s.score === n).map((s) => s.id));
+  const standen = [...new Set(staat.spelers.map((s) => s.straf))].sort((a, b) => a - b);
+  return standen.map((n) => staat.spelers.filter((s) => s.straf === n).map((s) => s.id));
 }
 
 export function bot(staat, spelerId) {
   const i = staat.spelers.findIndex((s) => s.id === spelerId), s = staat.spelers[i];
-  // elk een eigen hoekje van het vlak; in de pauze terug naar het midden
-  const [px, pz] = staat.fase === 'ren' ? PLEKKEN[doelPlek(staat)] : [0, 0];
-  const dx = px + (i % 2 ? 0.8 : -0.8) - s.x, dz = pz + (i < 2 ? -0.7 : 0.7) - s.z;
+  // elk een eigen hoekje van het vlak, elke beurt een ander (niet aan de plek gebonden); in de pauze naar het midden
+  const [px, pz] = staat.fase === 'ren' ? PLEKKEN[doelPlek(staat)] : [0, 0], hoek = (i + staat.ronde) % 4;
+  const n = staat.spelers.length;
+  const [ex, ez] = n === 4 ? [hoek % 2 ? 0.8 : -0.8, hoek < 2 ? -0.7 : 0.7] : opKring(i / n + staat.ronde * 0.382, 1);
+  const dx = px + ex - s.x, dz = pz + ez - s.z;
   const d = Math.max(0.4, Math.hypot(dx, dz));
   return { x: dx / d, y: -dz / d, actie: false };
 }
@@ -246,7 +275,14 @@ export function maakBeeld(THREE, scene) {
   const wit = new THREE.Color('#ffffff'), vaal = new THREE.Color('#a7adb5'), fx = maakEffecten(THREE);
   const tegels = KLEUREN.map(([, kleur, soort]) => { const m = strooi(THREE, bouwTegel(THREE, soort), [[0, 0, 0, 1, 0, kleur]]), vol = volle(THREE, kleur), t = { m, kleur: vol, nu: vol.clone() }; groep.add(m); return t; });
   const bordGeo = KLEUREN.map(([, kleur, soort]) => bouwBord(THREE, kleur, soort)), borden = [-1, 1].map((k) => { const m = new THREE.Mesh(bordGeo[0], kistMateriaal(THREE)); m.castShadow = m.receiveShadow = true; m.userData.kant = k; groep.add(m); return m; });
-  groep.add(fx.mesh);
+  // rood kruis met witte rand, schuin boven wie laatste was (de pijl "jij" zit er recht boven)
+  const kb = new Bouwer(THREE);
+  for (const k of [-1, 1]) {
+    kb.voeg(v.blok(1.2, 0.36, 0.08, 0.04, 1), { rot: [0, 0, k * PI / 4], pos: [0, 0, -0.06], kleur: '#ffffff', gloei: 0.7 });
+    kb.voeg(v.blok(1.04, 0.2, 0.1, 0.03, 1), { rot: [0, 0, k * PI / 4], kleur: '#e5202a', gloei: 0.8 });
+  }
+  const kruis = kb.mesh({ schaduw: false, ontvang: false }); kruis.visible = false;
+  groep.add(fx.mesh, kruis);
   // De plaats van het bord hangt af van de beeldverhouding; de grond is altijd in beeld.
   let breed = null;
   grond.onBeforeRender = (_, __, camera) => {
@@ -258,7 +294,7 @@ export function maakBeeld(THREE, scene) {
   let eerste = true, ronde = 0, sprong = -9, fase = 'ren', drup = 0, gejuicht = false;
   return {
     zet(staat) {
-      const t = klok.tijd.value, uitslag = staat.fase === 'uitslag', voorbij = staat.t > 0 && klaar(staat), top = Math.max(...staat.spelers.map((s) => s.score)), doelKleur = KLEUREN[staat.doel][1];
+      const t = klok.tijd.value, uitslag = staat.fase === 'uitslag', voorbij = staat.t > 0 && klaar(staat), top = Math.min(...staat.spelers.map((s) => s.straf)), doelKleur = KLEUREN[staat.doel][1];
       if (staat.ronde !== ronde) { ronde = staat.ronde; sprong = t; for (const m of borden) m.geometry = bordGeo[staat.doel]; }
       const veer = Math.exp(-(t - sprong) * 4) * sin((t - sprong) * 16) * 0.16; for (const m of borden) m.scale.setScalar(1 + veer + sin(t * 4) * 0.015);
       staat.vlakken.forEach((k, plek) => {
@@ -269,9 +305,10 @@ export function maakBeeld(THREE, scene) {
       if (uitslag && fase === 'ren') {
         const [x, z] = PLEKKEN[doelPlek(staat)];
         for (const [dx, dz] of [[-1.9, -1.7], [1.9, -1.7], [-1.9, 1.7], [1.9, 1.7]]) fx.spuit('druppel', x + dx, 0.1, z + dz, { n: 11, kleur: [doelKleur, '#ffffff'], snel: 2, omhoog: 4.6, val: 10, duur: 0.9, maat: 0.3 });
-        for (const s of staat.spelers) if (s.raak) fx.spuit('ster', s.x, 1.5, s.z, { n: 8, kleur: ['#ffe066', '#fff3b0'], snel: 2.4, omhoog: 3.2, val: 6, duur: 0.7, maat: 0.38 }); else fx.sterren(s.x, 1.5, s.z);
+        for (const s of staat.spelers) if (s.id !== staat.laatste) fx.spuit('ster', s.x, 1.5, s.z, { n: 8, kleur: ['#ffe066', '#fff3b0'], snel: 2.4, omhoog: 3.2, val: 6, duur: 0.7, maat: 0.38 }); else fx.sterren(s.x, 1.5, s.z);
       }
       fase = staat.fase;
+      kruis.visible = false;
       for (const s of staat.spelers) {
         let p = poppen.get(s.id);
         if (!p) {
@@ -279,13 +316,16 @@ export function maakBeeld(THREE, scene) {
           p.h.add(p.figuur, spelerRing(THREE, figuurInfo(s.figuur).kleur)); p.h.position.set(s.x, 0.07, s.z); groep.add(p.h); poppen.set(s.id, p);
         }
         const dx = s.x - p.h.position.x, dz = s.z - p.h.position.z; p.h.position.x += dx * 0.45; p.h.position.z += dz * 0.45;
-        p.h.position.y = 0.07 + (uitslag && s.raak ? tegels[staat.doel].m.position.y : 0);
-        const d = s.kijk + (s.versuft > 0 ? sin(t * 9) * 0.7 : 0) - p.h.rotation.y; p.h.rotation.y += Math.atan2(sin(d), cos(d)) * 0.35;
+        const mis = uitslag && s.id === staat.laatste, goed = uitslag && !mis && s.aankomst !== null;
+        p.h.position.y = 0.07 + (goed ? tegels[staat.doel].m.position.y : 0);
+        // het kruis aan de kant waar de anderen niet staan
+        if (mis) { kruis.visible = true; kruis.position.set(p.h.position.x + (s.x < PLEKKEN[doelPlek(staat)][0] ? -0.85 : 0.85), 1.9, p.h.position.z); kruis.rotation.x = -0.75; kruis.scale.setScalar(1 + veer * 2 + abs(sin(t * 6)) * 0.12); }
+        const d = s.kijk + (mis ? sin(t * 9) * 0.7 : 0) - p.h.rotation.y; p.h.rotation.y += Math.atan2(sin(d), cos(d)) * 0.35;
         // wie door natte verf rent, spettert in de kleur van dat vlak
         if (hypot(dx, dz) > 0.08 && t > p.stap) { const plek = PLEKKEN.findIndex((_, i) => opVlak(s, i)); if (plek >= 0) { p.stap = t + 0.14; fx.spuit('druppel', s.x, 0.1, s.z, { n: 3, kleur: KLEUREN[staat.vlakken[plek]][1], snel: 1.3, omhoog: 1.8, val: 8, duur: 0.45, maat: 0.2, spreid: 0.25 }); } }
-        stand(p.figuur, voorbij ? (s.score === top ? 'juich' : 'baal') : s.versuft > 0 ? 'baal' : uitslag && s.raak ? 'juich' : '');
+        stand(p.figuur, voorbij ? (s.straf === top ? 'juich' : 'baal') : mis ? 'baal' : goed ? 'juich' : '');
       }
-      if (voorbij && !gejuicht) { gejuicht = true; for (const s of staat.spelers) if (s.score === top) fx.confetti(s.x, 1.4, s.z); }
+      if (voorbij && !gejuicht) { gejuicht = true; for (const s of staat.spelers) if (s.straf === top) fx.confetti(s.x, 1.4, s.z); }
       if (t > drup) { drup = t + 0.28; fx.spuit('druppel', 1.3, GROND + 0.15, -7.4, { n: 2, kleur: [VERF[1], '#c9f4f0'], snel: 0.8, omhoog: 1.5, val: 8, duur: 0.5, maat: 0.17, spreid: 0.3 }); }
       eerste = false;
     },

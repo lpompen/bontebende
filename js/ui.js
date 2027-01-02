@@ -48,9 +48,33 @@ export function maakUi() {
     }));
   }
 
-  // spelers: altijd vier (met computers), ik: eigen id.
-  function lobby(spelers, ik) {
-    if (!nieuw('lobby', [spelers, ik])) return;
+  // spelers: met computers, ik: eigen id. aantal: zoveel spelers in totaal. baas: null bij een gast, anders
+  // { kiesAantal(n), lijst: [[id, titel]], keuze: { n, zelf: [ids] }, open, zetKeuze(keuze) }; open = de spellenlijst.
+  function lobby(spelers, ik, aantal, mensen, baas) {
+    if (!nieuw('lobby', [spelers, ik, aantal, mensen, baas && [baas.keuze, baas.open]])) return;
+    const open = !!baas?.open;
+    $('lobby-wie').hidden = $('lobby-knoppen').hidden = open;
+    $('lobby-keuzes').hidden = open || !baas;
+    $('lobby-kies').hidden = !open;
+    if (baas) {
+      const { keuze, lijst } = baas, zelf = keuze.zelf.length;
+      for (const k of $('lobby-aantal').querySelectorAll('button')) {
+        const n = Number(k.dataset.aantal);
+        k.disabled = n < mensen; k.setAttribute('aria-pressed', n === aantal); k.onclick = () => baas.kiesAantal(n);
+      }
+      $('lobby-spellen').textContent = zelf ? (zelf === 1 ? '1 spel gekozen' : `${zelf} spellen gekozen`)
+        : keuze.n >= lijst.length ? `Alle ${lijst.length} spellen` : `${keuze.n} spellen, verrassing`;
+      for (const k of $('lobby-n').querySelectorAll('button')) {
+        const n = Number(k.dataset.n);
+        k.setAttribute('aria-pressed', !zelf && n === keuze.n); k.onclick = () => baas.zetKeuze({ n, zelf: [] });
+      }
+      $('lobby-lijst').replaceChildren(...lijst.map(([id, titel]) => {
+        const k = el('button', 'spel', titel), aan = keuze.zelf.includes(id);
+        k.type = 'button'; k.setAttribute('aria-pressed', aan);
+        k.onclick = () => baas.zetKeuze({ n: keuze.n, zelf: aan ? keuze.zelf.filter((x) => x !== id) : [...keuze.zelf, id] });
+        return k;
+      }));
+    }
     $('lobby-spelers').replaceChildren(...spelers.map((s) => {
       const li = el('li', s.id === ik ? 'ik' : '');
       li.append(stip(s.figuur), el('b', '', s.naam), el('small', '', s.computer ? 'computer' : s.id === ik ? 'jij' : 'doet mee'));
@@ -114,16 +138,19 @@ export function maakUi() {
     if (nieuw('tijd', rest)) $('tijd').textContent = rest;
     const roep = b.fase === 'aftel' ? String(Math.max(1, Math.ceil(3 - b.tijd))) : b.fase === 'na' ? 'Stop!' : b.staat.tekst ?? '';
     if (nieuw('roep', roep)) { $('roep').textContent = roep; $('roep').classList.toggle('groot', b.fase === 'aftel'); }
-    const voor = koploper(b.staat.spelers);
-    const chips = b.spelers.map((s, i) => [s.id, s.naam, s.figuur, b.staat.spelers[i]?.score, !!b.staat.spelers[i]?.uit, s.id === voor]);
+    // Een spel met strafpunten: de minste staat voor, maar pas als er al iets gespeeld is.
+    // Kroonjacht: het kroontje in de balk hoort bij wie de kroon nu draagt.
+    const voor = b.spelId === 'kroonjacht' ? b.staat.drager : koploper(b.staat.spelers.some((s) => s.straf) ? b.staat.spelers.map((s) => ({ id: s.id, score: -s.straf })) : b.staat.spelers);
+    const chips = b.spelers.map((s, i) => [s.id, s.naam, s.figuur, b.staat.spelers[i]?.score, !!b.staat.spelers[i]?.uit, s.id === voor, b.staat.spelers[i]?.straf, s.id === b.staat.laatste]);
     // Bij de ballon ben je na een knal niet af: twee tellen later pomp je weer.
     const weg = b.spelId === 'ballon' ? 'Pof!' : 'af';
     if (!nieuw('chips', [weg, chips])) return;
-    $('chips').replaceChildren(...chips.map(([id, naam, figuur, score, uit, kop]) => {
-      const li = el('li', `${id === ik ? 'ik' : ''}${uit ? ' uit' : ''}${kop ? ' voor' : ''}`);
+    $('chips').replaceChildren(...chips.map(([id, naam, figuur, score, uit, kop, straf, mis]) => {
+      const li = el('li', `${id === ik ? 'ik' : ''}${uit ? ' uit' : ''}${kop ? ' voor' : ''}${mis ? ' mis' : ''}`);
       if (kop) li.title = 'staat voor';
       li.append(stip(figuur), el('span', '', naam));
       if (uit) li.append(el('b', '', weg));
+      else if (straf !== undefined) { const b = el('b', 'straf', String(straf)); b.title = 'strafpunten'; li.append(b); }
       else if (score !== undefined) li.append(el('b', '', String(score)));
       return li;
     }));

@@ -2,9 +2,10 @@
 import { AANTAL_SPELERS, PUNTEN } from './config.js';
 import { FIGUREN, figuurInfo } from './figuren.js';
 
-// mensen: 0..4 x { plek?: 0..3, naam?: string, figuur: id }. Vrije plekken worden computers met een vrij figuur.
+// mensen: 0..4 x { plek?: 0..3, naam?: string, figuur: id }. aantal: zoveel spelers in totaal (2..4, nooit minder dan
+// er mensen zijn); computers met een vrij figuur vullen de laagste vrije plekken. De id's sluiten dus niet altijd aan.
 // Speler-id is 'p' + (plek + 1), gelijk aan de plek in de kamer van js/net.js.
-export function vulSpelers(mensen) {
+export function vulSpelers(mensen, aantal = AANTAL_SPELERS) {
   if (!Array.isArray(mensen) || mensen.length > AANTAL_SPELERS) throw new Error('te veel spelers');
   const rij = new Array(AANTAL_SPELERS).fill(null), gebruikt = new Set();
   mensen.forEach((m, i) => {
@@ -16,22 +17,23 @@ export function vulSpelers(mensen) {
     rij[plek] = { id: `p${plek + 1}`, naam: m.naam || figuurInfo(m.figuur).naam, figuur: m.figuur, computer: false };
   });
   const vrij = FIGUREN.filter((f) => !gebruikt.has(f.id));
+  let erbij = Math.max(2, Math.min(AANTAL_SPELERS, aantal)) - mensen.length;
   return rij.map((s, plek) => {
-    if (s) return s;
+    if (s || erbij-- <= 0) return s;
     const f = vrij.shift();
     return { id: `p${plek + 1}`, naam: f.naam, figuur: f.id, computer: true };
-  });
+  }).filter(Boolean);
 }
 
 // rangorde (zie js/minigame.js) -> { spelerId: punten }.
 // Gelijkspel: de gedeelde plaatsen tellen hun punten op en verdelen die gelijk (twee eersten: elk 2,5).
-// Zo zijn er per minigame altijd 6 punten te verdienen.
+// Zo zijn er per minigame altijd evenveel punten te verdienen (met vier spelers 6).
 export function puntenVoor(rangorde, spelers) {
   const uit = {};
   let plaats = 0;
   for (const deel of rangorde) {
     const groep = [deel].flat();
-    const som = PUNTEN.slice(plaats, plaats + groep.length).reduce((a, b) => a + b, 0);
+    const som = PUNTEN[spelers.length].slice(plaats, plaats + groep.length).reduce((a, b) => a + b, 0);
     for (const id of groep) {
       if (Object.hasOwn(uit, id) || !spelers.some((s) => s.id === id)) throw new Error(`rangorde: speler dubbel of onbekend: ${id}`);
       uit[id] = som / groep.length;
@@ -64,10 +66,25 @@ export function koploper(spelers) {
   return top.length === 1 ? top[0].id : null;
 }
 
-// minigames: de modules in speelvolgorde (T5: js/minigames/index.js).
-export function maakPotje(mensen, minigames) {
+// Een potje speelt n van alle minigames. rij = de geschudde voorraad ids die over potjes heen doorloopt, zodat elk
+// spel aan bod komt voor er een terugkomt. Geeft { ids, rij }: de spellen van dit potje en wat er overblijft.
+export function kiesSpellen(alle, rij, n, rnd = Math.random) {
+  rij = (Array.isArray(rij) ? rij : []).filter((id, i, r) => alle.includes(id) && r.indexOf(id) === i);
+  const ids = [];
+  while (ids.length < Math.min(n, alle.length)) {
+    if (!rij.length) {
+      rij = [...alle];
+      for (let i = rij.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [rij[i], rij[j]] = [rij[j], rij[i]]; }
+    }
+    ids.push(...rij.splice(rij.findIndex((id) => !ids.includes(id)), 1)); // wat dit potje al heeft blijft liggen
+  }
+  return { ids, rij };
+}
+
+// minigames: de modules in speelvolgorde.
+export function maakPotje(mensen, minigames, aantal) {
   if (!minigames?.length) throw new Error('geen minigames');
-  const spelers = vulSpelers(mensen), rondes = []; // per gespeelde ronde: { id, punten, rad?: { spelerId: erbij of eraf } }
+  const spelers = vulSpelers(mensen, aantal), rondes = []; // per gespeelde ronde: { id, punten, rad?: { spelerId: erbij of eraf } }
 
   const totaal = (id) => rondes.reduce((n, r) => n + r.punten[id] + (r.rad?.[id] ?? 0), 0);
 

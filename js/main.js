@@ -1,14 +1,14 @@
 // Opstart en lus. De gastheer (ook bij alleen spelen) draait het verloop en zendt het beeld; gasten sturen alleen invoer.
 import { VERSIE } from './versie.js';
-import { TIK } from './config.js';
+import { TIK, SPELLEN_PER_POTJE } from './config.js';
 import { FIGUREN, figuurInfo } from './figuren.js';
-import { vulSpelers, RAD } from './spelkern.js';
+import { vulSpelers, RAD, kiesSpellen } from './spelkern.js';
 import { maakNet, schoneNaam } from './net.js';
 import { maakVerloop } from './verloop.js';
 import { MINIGAMES } from './minigames/index.js';
 import { ROOD } from './minigames/ballon.js';
 import { maakInvoer, BEDIENING } from './invoer.js';
-import { maakScherm, indeling } from './scherm.js';
+import { maakScherm, indeling, nieuws } from './scherm.js';
 import { maakUi } from './ui.js';
 import * as audio from './audio.js';
 import { maakRad } from './rad.js';
@@ -24,6 +24,15 @@ try {
   const oud = JSON.parse(localStorage.getItem('bontebende-ik'));
   ik.naam = schoneNaam(oud?.naam);
   if (figuurInfo(oud?.figuur)) ik.figuur = oud.figuur;
+} catch { /* eerste keer */ }
+let aantal = 4; // zoveel spelers in totaal, gekozen door wie het potje start
+try { const n = Number(localStorage.getItem('bontebende-aantal')); if ([2, 3, 4].includes(n)) aantal = n; } catch { /* eerste keer */ }
+// Welke spellen: n als verrassing, of de zelf aangetikte lijst (zelf leeg = verrassing).
+let keuze = { n: SPELLEN_PER_POTJE, zelf: [] }, kiesOpen = false;
+try {
+  const k = JSON.parse(localStorage.getItem('bontebende-spellen'));
+  if (Number.isInteger(k?.n) && k.n > 0) keuze.n = k.n;
+  if (Array.isArray(k?.zelf)) keuze.zelf = k.zelf.filter((id) => MINIGAMES.some((m) => m.meta.id === id));
 } catch { /* eerste keer */ }
 const bewaar = () => { try { localStorage.setItem('bontebende-ik', JSON.stringify(ik)); } catch { /* niet bewaard */ } };
 
@@ -62,9 +71,23 @@ function toonLobby() {
   const mensen = modus === 'solo' ? [{ plek: 0, ...ik }] : lobbyInfo.spelers;
   mijnId = `p${modus === 'solo' ? 1 : lobbyInfo.ik + 1}`;
   const eigen = mensen.find((s) => `p${(s.plek ?? 0) + 1}` === mijnId);
-  const spelers = vulSpelers(mensen);
+  // Een gast ziet de keuze van de gastheer; er zijn nooit minder spelers dan mensen.
+  const totaal = Math.max(mensen.length, modus === 'gast' ? lobbyInfo.aantal : aantal);
+  const spelers = vulSpelers(mensen, totaal);
   if (nu || menu !== 'lobby') { naarMenu('lobby'); ui.vergeet(); }
-  ui.lobby(spelers, mijnId);
+  ui.lobby(spelers, mijnId, totaal, mensen.length, modus === 'gast' ? null : {
+    kiesAantal(n) {
+      aantal = n; audio.speel('knop');
+      try { localStorage.setItem('bontebende-aantal', n); } catch { /* niet bewaard */ }
+      if (modus === 'solo') toonLobby(); else net.zetAantal(n);
+    },
+    lijst: MINIGAMES.map((m) => [m.meta.id, m.meta.titel]), keuze, open: kiesOpen,
+    zetKeuze(k) {
+      keuze = k; audio.speel('knop');
+      try { localStorage.setItem('bontebende-spellen', JSON.stringify(k)); } catch { /* niet bewaard */ }
+      toonLobby();
+    },
+  });
   scherm.figuur(eigen.figuur);
   ui.figuurKnoppen($('lobby-figuren'), eigen.figuur, mensen.filter((s) => s !== eigen).map((s) => s.figuur), (id) => {
     ik.figuur = id; bewaar(); audio.speel('knop');
@@ -72,7 +95,7 @@ function toonLobby() {
   });
   $('lobby-start').hidden = modus === 'gast';
   $('lobby-wacht').hidden = modus !== 'gast';
-  $('lobby-kop').textContent = modus === 'solo' ? 'Alleen spelen' : 'Samen spelen';
+  $('lobby-kop').textContent = kiesOpen && modus !== 'gast' ? 'Tik aan welke spellen je wilt' : modus === 'solo' ? 'Alleen spelen' : 'Samen spelen';
 }
 
 // ---- netwerk ----
@@ -110,7 +133,7 @@ async function meedoen(maken = true) {
   ui.wacht('Zoeken op dit wifi…');
   const r = await net.zoek();
   if (nr !== zoekNr || r.soort === 'gestopt') return;
-  const maak = () => { ui.wacht('Kamer wordt gemaakt…'); net.maak(ik, r.ruimte); };
+  const maak = () => { ui.wacht('Kamer wordt gemaakt…'); net.zetAantal(aantal); net.maak(ik, r.ruimte); };
   if (r.soort === 'gevonden') ui.wacht(maken ? 'Er is al een kamer op dit wifi. Meedoen?' : 'Kamer gevonden. Meedoen?', 'Ja, meedoen', () => { ui.wacht('Meedoen…'); net.meld(ik); });
   else if (r.soort === 'leeg' && maken) maak();
   else if (r.soort === 'leeg') ui.wacht('Nog geen kamer op dit wifi.', 'Zelf een kamer maken', maak);
@@ -121,7 +144,15 @@ async function meedoen(maken = true) {
 function startPotje() {
   if (modus === 'gastheer' && !net.actief) return;
   const mensen = modus === 'solo' ? [{ plek: 0, ...ik }] : net.start().spelers;
-  potje = maakVerloop(mensen, MINIGAMES);
+  // De voorraad loopt door over potjes (en blijft op dit toestel bewaard), zodat elk spel aan bod komt.
+  let rij = null;
+  try { rij = JSON.parse(localStorage.getItem('bontebende-rij')); } catch { /* eerste keer */ }
+  const alle = MINIGAMES.map((m) => m.meta.id), proef = lokaal && params.get('spellen'); // proef: vaste lijst bij het testen
+  const keus = proef ? { ids: proef.split(',').filter((id) => alle.includes(id)), rij }
+    : keuze.zelf.length ? { ids: alle.filter((id) => keuze.zelf.includes(id)), rij } : kiesSpellen(alle, rij, keuze.n);
+  kiesOpen = false;
+  try { localStorage.setItem('bontebende-rij', JSON.stringify(keus.rij)); } catch { /* niet bewaard */ }
+  potje = maakVerloop(mensen, keus.ids.map((id) => MINIGAMES.find((m) => m.meta.id === id)), undefined, aantal);
   potjeNr++; acc = 0; ui.vergeet(); invoer.wis();
   zendBeeld(true);
 }
@@ -130,11 +161,10 @@ function zendBeeld(altijd) {
   const t = performance.now();
   if (modus === 'gastheer' && (altijd || t - gezonden >= 50)) { gezonden = t; net.zend(nu); }
 }
-const stilstand = () => document.hidden || indeling(innerWidth, innerHeight).draai;
 
 function logica(dt) {
-  // Alleen spelen pauzeert als het toestel rechtop staat; samen wacht het spel op niemand.
-  if (modus === 'solo' && stilstand()) return;
+  // Alleen spelen pauzeert als het spel niet in beeld is; samen wacht het spel op niemand.
+  if (modus === 'solo' && document.hidden) return;
   const oudeFase = nu?.fase;
   for (acc = Math.min(acc + dt, 0.25); acc >= TIK; acc -= TIK) potje.stap({ ...net.invoer(), [mijnId]: invoer.neem() });
   zendBeeld(potje.fase !== oudeFase);
@@ -158,7 +188,7 @@ function klanken(b) {
     audio.speel('rood');
   }
   const tel = b.fase === 'aftel' ? Math.ceil(3 - b.tijd) : 0;
-  vorigBeeld = { fase: b.fase, tel, staat: { spelers: (b.staat?.spelers ?? []).map((s) => ({ id: s.id, score: s.score, uit: s.uit })), houder: b.staat?.houder } };
+  vorigBeeld = { fase: b.fase, nr: b.nr, tel, staat: { spelers: (b.staat?.spelers ?? []).map((s) => ({ ...s })), houder: b.staat?.houder, tikker: b.staat?.tikker } };
   if (b.fase === 'aftel' && tel !== oud?.tel) audio.speel('tel');
   if (!oud || oud.fase !== b.fase) {
     if (b.fase === 'spel') audio.speel('start');
@@ -166,13 +196,21 @@ function klanken(b) {
     if (b.fase === 'eind') audio.speel('winst');
     audio.zetMuziek(b.fase === 'uitslag' || b.fase === 'eind');
   }
-  if (b.fase !== 'spel' || !oud) return;
+  // Ook 'na': de laatste tik van een spel (laatste leven, laatste punt) komt al in die fase binnen.
+  const bezig = (f) => f === 'spel' || f === 'na';
+  if (!oud || oud.nr !== b.nr || !bezig(b.fase) || !bezig(oud.fase)) return;
+  for (const s of b.staat.spelers) {
+    const { erbij } = nieuws(b.spelId, oud.staat, b.staat, s.id);
+    if (erbij) scherm.zweef(s.figuur, erbij);
+  }
+  const { flits } = nieuws(b.spelId, oud.staat, b.staat, mijnId);
+  if (flits) scherm.flits(flits);
   const was = mij(oud), is = mij(b);
   if (oud.staat.houder && !b.staat.houder && b.spelId === 'bomdoorgeven') audio.speel('boem');
   else if (b.spelId === 'ballon' && b.staat.spelers.some((s, i) => s.uit && !oud.staat.spelers[i]?.uit)) audio.speel('boem');
   else if (is?.uit && !was?.uit) audio.speel('verlies');
-  // Ballon en wiebelvloer tellen doorlopend op; daar geen puntgeluid.
-  else if (!['ballon', 'wegvallendetegels'].includes(b.spelId) && is?.score > was?.score) audio.speel('punt');
+  else if (flits === 'slecht') audio.speel('fout');
+  else if (flits === 'goed') audio.speel('punt');
 }
 
 function tekenPotje(b) {
@@ -220,9 +258,11 @@ const DOE = {
   meedoen: () => meedoen(false),
   alleen: () => { modus = 'solo'; toonLobby(); },
   start: startPotje,
+  spellen: () => { kiesOpen = true; toonLobby(); },
+  spellenKlaar: () => { kiesOpen = false; toonLobby(); },
   terugStart: () => naarMenu('start'),
   terugKies: () => naarMenu('kies'),
-  stop: () => stopAlles(),
+  stop: () => { kiesOpen = false; stopAlles(); },
   klaar: () => invoer.tik(),
   nogEens: () => { if (modus === 'solo') toonLobby(); else { potje = null; nu = null; net.naarLobby(); } },
   geluid: () => { audio.zetAan(!audio.isAan()); zetGeluidKnop(); },

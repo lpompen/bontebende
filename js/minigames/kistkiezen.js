@@ -1,12 +1,25 @@
-// Schatkisten: vier kisten met 0, 1, 2 en 3 edelstenen (elke ronde opnieuw geschud). Ga bij een vrije kist staan
-// en druk op de knop. Wie te laat is krijgt de dichtstbijzijnde vrije kist. Puur geluk; meeste stenen wint.
+// Schatkisten: evenveel kisten als spelers, dus altijd minder gave kisten (3 edelstenen) dan spelers; versleten is 1,
+// kapot is 0 en dat zie je aan de buitenkant. Vier: 3-3-1-0, drie: 3-1-0, twee: 3-1.
+// Ze liggen onder een doek tot het startsein; wie het eerst bij een kist is en op de knop drukt, heeft hem.
 import { Bouwer, glad, klem, klok, maakEffecten, maakPubliek, maakWater, mix, ruis, spelerRing, stand, strooi, stukken, toeval, vormen, zetThema } from '../bouw.js';
 import { maakFiguur, figuurInfo, ruimOp } from '../figuren.js';
 
-export const meta = { id: 'kistkiezen', titel: 'Schatkisten', uitleg: 'Kies een kist en kijk wat erin zit!', duurSec: 45 };
+export const meta = { id: 'kistkiezen', titel: 'Schatkisten', uitleg: 'Kijk goed: een gave kist zit vol, een kapotte is leeg. Wie er het eerst is, heeft hem.', duurSec: 45 };
 
-const KISTEN = [-5.4, -1.8, 1.8, 5.4], KIST_Z = -1.6, STA_Z = -0.2, BEREIK = 1.5, SNELHEID = 5.5;
-const KIEZEN = 5, OPEN = 2.4, RONDEN = 5;
+// De kisten staan in een boog, alle even ver (STRAAL) van het startpunt.
+export const START = [0, 3], STRAAL = 5.2;
+const boog = (...graden) => graden.map((g) => { const a = g * Math.PI / 180; return [START[0] + STRAAL * Math.sin(a), START[1] - STRAAL * Math.cos(a)]; });
+const OPSTELLING = { 2: boog(-40, 40), 3: boog(-52, 0, 52), 4: boog(-75, -27, 27, 75) };
+export const kistPlekken = (n) => OPSTELLING[n];
+export const KISTEN = OPSTELLING[4];
+const INHOUD = { 2: [3, 0], 3: [3, 1, 0], 4: [3, 3, 1, 0] };
+// Startplekken rond dat punt; ze schuiven elke beurt door.
+const PLEKKEN = { 2: [[-0.6, 0], [0.6, 0]], 3: [[-0.6, 0.35], [0, -0.7], [0.6, 0.35]], 4: [[-0.6, -0.4], [0.6, -0.4], [0.6, 0.4], [-0.6, 0.4]] };
+// waar je staat (en waar het kruis ligt) als de kist van jou is
+const sta = (n) => kistPlekken(n).map(([x, z]) => [x + (START[0] - x) * 1.5 / STRAAL, z + (START[1] - z) * 1.5 / STRAAL]);
+const BEREIK = 2.1, DICHTBIJ = 1.1, SNELHEID = 6.5;
+// beurten: met twee een oneven aantal (dan staat er altijd een voor), met drie 9 (ieder drie keer op elke startplek)
+const KIEZEN = 2.8, OPEN = 1.8, RONDEN = { 2: 7, 3: 9, 4: 8 }, LAATSTE = 0.6;
 
 function schud(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -16,52 +29,69 @@ const vrij = (staat, k) => !staat.spelers.some((s) => s.kist === k);
 
 function nieuweRonde(staat) {
   staat.ronde += 1;
-  staat.fase = 'kies';
-  staat.rest = KIEZEN;
-  staat.inhoud = schud([0, 1, 2, 3]);
-  staat.voorkeur = schud([0, 1, 2, 3]); // alleen voor computerspelers; zegt niets over de inhoud
-  staat.tekst = 'Kies een kist!';
-  staat.spelers.forEach((s, i) => { s.kist = null; s.x = -4.5 + i * 3; s.z = 3; s.kijk = Math.PI; });
+  staat.fase = 'dicht';
+  staat.rest = 0.6 + Math.random() * 0.4; // wisselend, zodat je niet op de gok kunt vertrekken
+  const oud = staat.inhoud.join();
+  const n = staat.spelers.length;
+  // de inhoud is ook de buitenkant; met twee kisten zijn er maar twee opstellingen, die mogen zich herhalen
+  do staat.inhoud = schud([...INHOUD[n]]); while (n > 2 && staat.inhoud.join() === oud);
+  staat.voorkeur = schud([...Array(n).keys()]); // alleen voor computerspelers: welke van twee gelijke kisten
+  staat.tekst = 'Let op...';
+  staat.spelers.forEach((s, i) => { const [dx, dz] = PLEKKEN[n][(i + staat.ronde) % n];s.kist = null; s.x = START[0] + dx; s.z = START[1] + dz; s.kijk = Math.PI; });
 }
 
 export function start(spelers) {
-  const staat = { t: 0, ronde: 0, fase: 'kies', rest: 0, inhoud: [], voorkeur: [], tekst: '', spelers: spelers.map((s) => ({ ...s, score: 0 })) };
+  const staat = { t: 0, ronde: 0, fase: 'dicht', rest: 0, inhoud: [], voorkeur: [], tekst: '', spelers: spelers.map((s) => ({ ...s, score: 0 })) };
   nieuweRonde(staat);
   return staat;
+}
+
+const afstand = (s, [x, z]) => Math.hypot(s.x - x, s.z - z);
+function neem(s, k, n) {
+  const [x, z] = sta(n)[k], [kx, kz] = kistPlekken(n)[k];
+  Object.assign(s, { kist: k, x, z, kijk: Math.atan2(kx - x, kz - z) });
 }
 
 export function stap(staat, invoer, dt) {
   staat.t += dt;
   staat.rest -= dt;
-  if (staat.fase === 'open') {
-    if (staat.rest <= 0 && staat.ronde < RONDEN) nieuweRonde(staat);
+  const aantal = staat.spelers.length, kisten = kistPlekken(aantal), nummers = [...kisten.keys()];
+  if (staat.fase === 'dicht') {
+    if (staat.rest <= 0) Object.assign(staat, { fase: 'kies', rest: KIEZEN, tekst: 'Nu!' });
     return staat;
   }
-  for (const s of staat.spelers) {
+  if (staat.fase === 'open') {
+    if (staat.rest <= 0 && staat.ronde < RONDEN[aantal]) nieuweRonde(staat);
+    return staat;
+  }
+  // geschud: drukken twee spelers in dezelfde tik, dan heeft geen van de plekken voorrang
+  for (const s of schud([...staat.spelers])) {
     if (s.kist !== null) continue;
     const { x, y, actie } = invoer[s.id], n = Math.max(1, Math.hypot(x, y));
     s.x = Math.max(-7.4, Math.min(7.4, s.x + x / n * SNELHEID * dt));
-    s.z = Math.max(-0.4, Math.min(4.4, s.z - y / n * SNELHEID * dt));
+    s.z = Math.max(-3.6, Math.min(4.4, s.z - y / n * SNELHEID * dt));
     if (x || y) s.kijk = Math.atan2(x, -y);
-    const k = KISTEN.findIndex((kx) => Math.hypot(s.x - kx, s.z - STA_Z) <= BEREIK);
-    if (actie && k >= 0 && vrij(staat, k)) Object.assign(s, { kist: k, x: KISTEN[k], z: STA_Z, kijk: 0 });
-  }
-  if (staat.rest <= 0 || staat.spelers.every((s) => s.kist !== null)) {
-    // te laat: willekeurige volgorde, zodat geen plek voorrang heeft
-    for (const s of schud(staat.spelers.filter((p) => p.kist === null))) {
-      const k = [0, 1, 2, 3].filter((i) => vrij(staat, i)).sort((a, b) => Math.abs(KISTEN[a] - s.x) - Math.abs(KISTEN[b] - s.x))[0];
-      Object.assign(s, { kist: k, x: KISTEN[k], z: STA_Z, kijk: 0 });
+    for (const [kx, kz] of kisten) {                // niet door een kist heen lopen
+      const d = afstand(s, [kx, kz]);
+      if (d < DICHTBIJ && d > 0) { s.x = kx + (s.x - kx) * DICHTBIJ / d; s.z = kz + (s.z - kz) * DICHTBIJ / d; }
     }
+    const k = nummers.find((i) => afstand(s, kisten[i]) <= BEREIK);
+    if (actie && k !== undefined && vrij(staat, k)) neem(s, k, aantal);
+  }
+  // is er nog maar een kist over, dan heeft de laatste niets meer te kiezen: nog heel even en de kisten gaan open
+  if (staat.spelers.filter((s) => s.kist !== null).length === aantal - 1) staat.rest = Math.min(staat.rest, LAATSTE);
+  if (staat.rest <= 0 || staat.spelers.every((s) => s.kist !== null)) {
+    // te laat: de dichtstbijzijnde kist die over is, in willekeurige volgorde
+    for (const s of schud(staat.spelers.filter((p) => p.kist === null))) neem(s, nummers.filter((i) => vrij(staat, i)).sort((a, b) => afstand(s, kisten[a]) - afstand(s, kisten[b]))[0], aantal);
     for (const s of staat.spelers) s.score += staat.inhoud[s.kist];
     staat.fase = 'open';
     staat.rest = OPEN;
-    const top = staat.spelers.find((s) => staat.inhoud[s.kist] === 3);
-    staat.tekst = `${top.naam} vindt er 3!`;
+    staat.tekst = `+3 voor ${staat.spelers.filter((s) => staat.inhoud[s.kist] === 3).map((s) => s.naam).join(' en ')}!`;
   }
   return staat;
 }
 
-export const klaar = (staat) => staat.t >= meta.duurSec || (staat.ronde >= RONDEN && staat.fase === 'open' && staat.rest <= 0);
+export const klaar = (staat) => staat.t >= meta.duurSec || (staat.ronde >= RONDEN[staat.spelers.length] && staat.fase === 'open' && staat.rest <= 0);
 
 export function rangorde(staat) {
   const scores = [...new Set(staat.spelers.map((s) => s.score))].sort((a, b) => b - a);
@@ -71,9 +101,11 @@ export function rangorde(staat) {
 export function bot(staat, spelerId) {
   const i = staat.spelers.findIndex((s) => s.id === spelerId), s = staat.spelers[i];
   if (staat.fase !== 'kies' || s.kist !== null) return { x: 0, y: 0, actie: false };
-  const k = [0, 1, 2, 3].map((n) => (staat.voorkeur[i] + n) % 4).find((n) => vrij(staat, n));
-  const dx = KISTEN[k] - s.x, dz = STA_Z - s.z, d = Math.hypot(dx, dz), n = Math.max(0.4, d);
-  return { x: dx / n, y: -dz / n, actie: d < 0.6 };
+  // de beste vrije kist; tussen twee gelijke beslist de voorkeur, niet de startplek
+  const kisten = kistPlekken(staat.spelers.length);
+  const k = kisten.map((_, n) => (staat.voorkeur[i] + n) % kisten.length).filter((n) => vrij(staat, n)).sort((a, b) => staat.inhoud[b] - staat.inhoud[a])[0];
+  const dx = kisten[k][0] - s.x, dz = kisten[k][1] - s.z, d = Math.hypot(dx, dz), n = Math.max(0.4, d);
+  return { x: dx / n, y: -dz / n, actie: d < BEREIK - 0.2 };
 }
 
 // ---------------------------------------------------------------- beeld: een verborgen schatgrot met een lichtstraal van boven
@@ -82,7 +114,7 @@ const THEMA = {
   zenit: '#10163a', midden: '#1e2856', kim: '#36427c', zon: [-5, 14, 6], zonKleur: '#ffe7bd', zonKracht: 3.3, gloed: [0.2, 0.9, -0.6], gloedKleur: '#ffe2a0',
   hemel: '#cdd6ff', bodem: '#5b4a7c', vulKracht: 0.75, rand: '#8fb4ff', randKracht: 1.5, mist: [26, 70], mistKleur: '#222b5c', wolk: 0, sterren: 0, schaduw: 14,
 };
-const STEEN = ['#ff5d8f', '#3ec1ff', '#6be675'], VOET = 0.24, EILAND = [0.4, -8.5], BOOT = [5.7, -7.5], VAL = [-9.5, -7.4];
+const STEEN = ['#ff5d8f', '#3ec1ff', '#6be675'], VOET = 0.24, MAAT = 1.12, SOORTEN = [3, 1, 0], EILAND = [0.4, -8.5], BOOT = [5.7, -7.5], VAL = [-9.5, -7.4];
 const GOUD = { kleur: '#ffcb45', kleur2: '#c98a1e', metaal: 0.55, ruw: 0.28, gloei: 0.12 };
 const kant = (a, r = 1) => { const c = cos(a), s = sin(a); return [9.3 * r * sign(c) * abs(c) ** 0.6, 0.85 + 5.05 * r * sign(s) * abs(s) ** 0.6]; };   // rand van de stenen vloer
 // Kristalgroepen: [x, z, kleur, maat]. De rots eromheen vangt hun gloed.
@@ -120,15 +152,13 @@ function bouwGrot(THREE, b, l, w, r) {
   b.voeg(v.rooster(1, 80, (u, q) => { const [x, z] = kant(q * 2 * PI, 1 + 0.012 * u); return [x, -0.45 * (1 - u), z]; }, true), { laag: 'steen', maat: 1.6, kleur: '#b9966a', kleur2: '#8a6a4c' });
   const baan = (r0, r1, o) => b.voeg(v.rooster(1, 80, (u, q) => { const [x, z] = kant(q * 2 * PI, mix(r0, r1, u)); return [x, 0.012, z]; }), { ruw: 0.6, ...o });
   baan(0.87, 0.925, { laag: 'tegels', maat: 0.95, relief: 0.6, kleur: '#2f8fa4', kleur2: '#f0c35a' }); baan(0.855, 0.865, { kleur: '#a8743c' }); baan(0.93, 0.94, { kleur: '#a8743c' });
-  const ROOS = 2.35;                              // windroos op z = ROOS, met een stippellijn naar elke kist
+  const ROOS = START[1];                          // windroos op het startpunt, met een stippellijn naar elke kist
   for (let i = 0; i < 16; i++) {
     const a = floor(i / 2) * PI / 4, L = i % 4 < 2 ? 1.25 : 0.8, g = i % 2 ? 1 : -1, p = [cos(a) * L, sin(a) * L], q = [cos(a + g * PI / 8) * 0.34, sin(a + g * PI / 8) * 0.34], [A, B] = g > 0 ? [p, q] : [q, p];
     b.voeg(v.rooster(1, 1, (u, t) => [(t ? B : A)[0] * u, 0.014, (t ? B : A)[1] * u]), { pos: [0, 0, ROOS], kleur: g > 0 ? '#2f7f94' : '#f0c35a', ruw: 0.5 });
   }
   b.voeg(new THREE.RingGeometry(1.36, 1.44, 48).rotateX(-PI / 2), { pos: [0, 0.013, ROOS], kleur: '#a8743c' });
   const stip = new THREE.CircleGeometry(0.1, 10).rotateX(-PI / 2);
-  for (const kx of KISTEN) for (let i = 1; i < 9; i += abs(kx) > 3 ? 1 : 3) { const t = i / 9; b.voeg(stip, { pos: [mix(sign(kx) * 1.5, kx, t), 0.013, mix(ROOS - 0.3, 0.9, t) + sin(t * PI) * 0.55 * (abs(kx) > 3 ? 1 : 0.3)], kleur: '#b4562f' }); }
-  for (const x of KISTEN) b.voeg(v.blok(2.75, VOET + 0.1, 1.95, 0.07, 1), { pos: [x, (VOET - 0.1) / 2, KIST_Z - 0.05], laag: 'steen', maat: 1.4, kleur: '#dcbf8c', kleur2: '#a98657' }).voeg(v.blok(2.84, 0.07, 2.04, 0.03, 1), { pos: [x, 0.07, KIST_Z - 0.05], kleur: '#2f7f94', ruw: 0.5 });
 
   // goud: hopen munten met bekers en een kroon
   const hoop = (p, R, H) => b.voeg(v.rooster(5, 22, (u, q) => { const a = q * 2 * PI, d = R * u * (0.9 + 0.2 * ruis(cos(a) * 2 + p[0], sin(a) * 2)); return [cos(a) * d, H * (1 - u * u) + 0.07 * ruis(u * 9, q * 30), sin(a) * d]; }), { pos: p, laag: 'veren', maat: 0.6, relief: 1.6, ...GOUD });
@@ -169,27 +199,75 @@ function bouwGrot(THREE, b, l, w, r) {
   for (const [x, y, z, m] of [[VAL[0] - 0.7, -0.2, VAL[1] - 1.25, 0.8], [VAL[0] - 0.6, -0.2, VAL[1] + 1.2, 0.75], [3.1, -0.75, -6.2, 0.6], [-4.2, -0.8, -6.7, 0.7], [-5.6, -0.8, -10.3, 0.9], [7.6, -0.7, -9.8, 0.8]]) b.voeg(v.kei(m, x * 3, 0.5, 11, 8), { pos: [x, y, z], ...rots, maat: 1.6 });
 }
 
-// Kist en deksel apart; het deksel draait om zijn achterrand.
-function bouwKist(THREE) {
-  const v = vormen(THREE), b = new Bouwer(THREE), d = new Bouwer(THREE), hout = { laag: 'hout', maat: 1.05, relief: 1.2, kleur: '#b26a33', kleur2: '#6b3a1a', ruw: 0.65 }, rood = { laag: 'stof', maat: 0.5, kleur: '#c22f5e', kleur2: '#8d1d45', ruw: 0.9, gloei: 0.18 };
+// De voetstukken met een stippellijn vanaf de windroos: per aantal kisten, dus pas bij de eerste zet.
+function bouwPlaatsen(THREE, kisten) {
+  const v = vormen(THREE), b = new Bouwer(THREE), stip = new THREE.CircleGeometry(0.1, 10).rotateX(-PI / 2);
+  for (const [kx, kz] of kisten) for (let i = 3; i < 8; i++) { const t = i / 10; b.voeg(stip, { pos: [kx * t, 0.013, mix(START[1], kz, t)], kleur: '#b4562f' }); }
+  for (const [x, z] of kisten) b.voeg(v.blok(2.75, VOET + 0.1, 1.95, 0.07, 1), { pos: [x, (VOET - 0.1) / 2, z - 0.05], laag: 'steen', maat: 1.4, kleur: '#dcbf8c', kleur2: '#a98657' }).voeg(v.blok(2.84, 0.07, 2.04, 0.03, 1), { pos: [x, 0.07, z - 0.05], kleur: '#2f7f94', ruw: 0.5 });
+  return b.mesh();
+}
+
+// Kist en deksel apart; het deksel draait om zijn achterrand. soort = wat erin zit:
+// 3 gaaf met goud, 1 dof en bekrast met een scheve plank, 0 kapot met een deuk, een barst, spinrag en mos.
+function bouwKist(THREE, soort) {
+  const v = vormen(THREE), b = new Bouwer(THREE), d = new Bouwer(THREE), gaaf = soort === 3, kapot = soort === 0;
+  const hout = { laag: 'hout', maat: 1.05, relief: 1.2, kleur: gaaf ? '#c0702f' : kapot ? '#5a4e44' : '#8d7663', kleur2: gaaf ? '#743d18' : kapot ? '#312822' : '#564636', ruw: gaaf ? 0.55 : 0.9 };
+  const beslag = gaaf ? GOUD : { kleur: kapot ? '#66755f' : '#9a958d', kleur2: kapot ? '#6b4a33' : '#5f5a55', metaal: 0.35, ruw: 0.8 };
+  const rood = { laag: 'stof', maat: 0.5, kleur: '#c22f5e', kleur2: '#8d1d45', ruw: 0.9, gloei: 0.18 }, zwart = { kleur: '#0d0806', ruw: 1 };
+  const lijn = (x0, y0, x1, y1, z, dik, o) => b.voeg(new THREE.BoxGeometry(hypot(x1 - x0, y1 - y0) + dik * 0.5, dik, 0.03), { pos: [(x0 + x1) / 2, (y0 + y1) / 2, z], rot: [0, 0, atan2(y1 - y0, x1 - x0)], ...o });
   for (const q of [-1, 1]) b.voeg(v.blok(2, 0.78, 0.13, 0.03, 1), { pos: [0, 0.43, q * 0.585], ...hout }).voeg(v.blok(0.13, 0.78, 1.26, 0.03, 1), { pos: [q * 0.935, 0.43, 0], ...hout });
   b.voeg(v.blok(1.9, 0.1, 1.2, 0.02, 1), { pos: [0, 0.1, 0], ...hout }).voeg(v.rooster(4, 8, (u, w) => [(w - 0.5) * 1.76, 0.36 - 0.14 * sin(w * PI) * sin(u * PI), (0.5 - u) * 1.06]), rood);
-  for (const x of [-1, 1]) for (const z of [-1, 1]) b.voeg(v.blok(0.2, 0.86, 0.2, 0.04, 1), { pos: [x * 0.94, 0.43, z * 0.59], ...GOUD }).voeg(v.bol(0.13, 9, 6), { pos: [x * 0.9, 0.05, z * 0.56], ...GOUD });
-  for (const x of [-0.56, 0.56]) { b.voeg(v.blok(0.17, 0.84, 0.05, 0.02, 1), { pos: [x, 0.43, 0.665], ...GOUD }); for (const y of [0.15, 0.43, 0.71]) b.voeg(v.bol(0.04, 7, 5), { pos: [x, y, 0.695], ...GOUD }); }
-  for (const y of [0.06, 0.8]) for (const z of [-1, 1]) b.voeg(v.blok(1.9, 0.08, 0.05, 0.02, 1), { pos: [0, y, z * 0.66], ...GOUD });
-  for (const x of [-1, 1]) b.voeg(v.ring(0.17, 0.035, 16, 6), { pos: [x * 1.05, 0.4, 0], rot: [0.2, PI / 2, 0], ...GOUD });
-  b.voeg(v.blok(0.42, 0.4, 0.07, 0.06, 2), { pos: [0, 0.6, 0.68], ...GOUD }).voeg(v.staaf(0.06, 0.06, 0.03, 10), { pos: [0, 0.62, 0.72], rot: [PI / 2, 0, 0], kleur: '#3a2415' }).voeg(new THREE.BoxGeometry(0.05, 0.13, 0.03), { pos: [0, 0.55, 0.72], kleur: '#3a2415' });
-  // deksel: gebogen schaal van x0 naar x1 (h hoog, q halve diepte); x0 > x1 keert hem naar binnen
-  const schaal = (x0, x1, h, q, o) => d.voeg(v.rooster(1, 14, (u, w) => [mix(x0, x1, u), sin(w * PI) * h, 0.65 - cos(w * PI) * q]), o);
-  const wang = (x, h, q, binnen, naarRechts, o) => d.voeg(v.rooster(1, 14, (u, w) => { const a = (naarRechts ? 1 - w : w) * PI, m = mix(binnen, 1, u); return [x, sin(a) * h * m, 0.65 - cos(a) * q * m]; }), o);
-  schaal(-1, 1, 0.52, 0.65, hout); schaal(0.96, -0.96, 0.45, 0.58, rood);
-  for (const e of [-1, 1]) { wang(e * 0.99, 0.52, 0.65, 0, e > 0, hout); wang(e * 0.95, 0.52, 0.65, 0, e < 0, rood); }
-  for (const [x0, x1] of [[-1.04, -0.84], [0.84, 1.04], [-0.645, -0.475], [0.475, 0.645]]) {
-    schaal(x0, x1, 0.565, 0.7, GOUD); wang(x0, 0.565, 0.7, 0.9, false, GOUD); wang(x1, 0.565, 0.7, 0.9, true, GOUD);
-    for (const a of [0.9, 1.57, 2.2]) d.voeg(v.bol(0.04, 7, 5), { pos: [(x0 + x1) / 2, sin(a) * 0.575, 0.65 - cos(a) * 0.71], ...GOUD });
+  for (const x of [-1, 1]) for (const z of [-1, 1]) {
+    if (kapot && x > 0 && z > 0) continue;          // een hoek is eraf
+    b.voeg(v.blok(0.2, 0.86, 0.2, 0.04, 1), { pos: [x * 0.94, 0.43, z * 0.59], ...beslag });
+    if (gaaf) b.voeg(v.bol(0.13, 9, 6), { pos: [x * 0.9, 0.05, z * 0.56], ...beslag });
   }
-  d.voeg(v.blok(2.04, 0.1, 0.07, 0.03, 1), { pos: [0, 0.03, 1.31], ...GOUD }).voeg(v.blok(0.24, 0.3, 0.07, 0.04, 1), { pos: [0, -0.06, 1.36], ...GOUD });
+  for (const y of [0.06, 0.8]) for (const z of [-1, 1]) b.voeg(v.blok(1.9, 0.08, 0.05, 0.02, 1), { pos: [0, y, z * 0.66], ...beslag });
+  if (gaaf) {
+    for (const x of [-0.56, 0.56]) { b.voeg(v.blok(0.17, 0.84, 0.05, 0.02, 1), { pos: [x, 0.43, 0.665], ...beslag }); for (const y of [0.15, 0.43, 0.71]) b.voeg(v.bol(0.04, 7, 5), { pos: [x, y, 0.695], ...beslag }); }
+    for (const x of [-1, 1]) b.voeg(v.ring(0.17, 0.035, 16, 6), { pos: [x * 1.05, 0.4, 0], rot: [0.2, PI / 2, 0], ...beslag });
+  } else if (!kapot) {
+    b.voeg(v.blok(0.17, 0.84, 0.05, 0.02, 1), { pos: [-0.56, 0.43, 0.665], ...beslag });
+    b.voeg(v.blok(1.4, 0.24, 0.08, 0.02, 1), { pos: [0.45, 0.38, 0.71], rot: [0, 0, -0.36], ...hout, kleur: '#bda488' });   // losse, scheve plank
+    for (const [x, y, L] of [[-0.9, 0.6, 0.4], [-0.38, 0.22, 0.48], [-0.3, 0.46, 0.34], [0.5, 0.7, 0.3]]) lijn(x, y, x + L, y + L * 0.45, 0.76, 0.035, { kleur: '#efe4d4' });   // krassen
+  } else {
+    // splinterig gat en een barst tot onderaan
+    b.voeg(v.kei(0.3, 4, 0.7, 8, 6), { pos: [-0.46, 0.38, 0.65], schaal: [1.3, 0.95, 0.18], ...zwart });
+    [[0.05, 0.86], [0.3, 0.62], [0.1, 0.45], [0.44, 0.26], [0.3, 0.03]].reduce((p, q) => (lijn(...p, ...q, 0.69, 0.11, zwart), q));
+    lijn(-0.8, 0.5, -0.54, 0.64, 0.7, 0.07, { kleur: '#b08a60' }); lijn(-0.22, 0.32, 0.02, 0.14, 0.7, 0.07, { kleur: '#b08a60' });   // splinters
+    const rag = { kleur: '#e9eef5', gloei: 0.35 }, mx = 0.99, my = 0.84, draad = [PI, PI * 1.17, PI * 1.34, PI * 1.5].map((a) => [mx + cos(a) * 0.74, my + sin(a) * 0.74]);
+    draad.forEach(([x, y], i) => { lijn(mx, my, x, y, 0.74, 0.022, rag); if (i) for (const t of [0.55, 0.9]) lijn(mix(mx, draad[i - 1][0], t), mix(my, draad[i - 1][1], t), mix(mx, x, t), mix(my, y, t), 0.74, 0.018, rag); });
+    for (const [x, y, z, m] of [[-0.92, 0.1, 0.66, 0.22], [-0.64, 0.06, 0.72, 0.15], [0.86, 0.06, 0.68, 0.17], [-0.9, 0.82, 0.62, 0.15]]) b.voeg(v.kei(m, x * 9, 0.5, 7, 5), { pos: [x, y, z], schaal: [1.3, 0.7, 0.8], laag: 'mos', maat: 0.4, kleur: '#68a83f', kleur2: '#2f5a24', ruw: 1 });
+  }
+  b.voeg(v.blok(0.42, 0.4, 0.07, 0.06, 2), { pos: [0, 0.6, 0.68], rot: [0, 0, kapot ? 0.6 : 0], ...beslag }).voeg(v.staaf(0.06, 0.06, 0.03, 10), { pos: [0, 0.62, 0.72], rot: [PI / 2, 0, 0], kleur: '#3a2415' }).voeg(new THREE.BoxGeometry(0.05, 0.13, 0.03), { pos: [0, 0.55, 0.72], kleur: '#3a2415' });
+  // deksel: gebogen schaal van x0 naar x1 (h hoog, q halve diepte); x0 > x1 keert hem naar binnen.
+  // Bij de kapotte kist zit er een diepe deuk in.
+  const deuk = (x) => (kapot ? 1 - 0.85 * exp(-(((x - 0.22) / 0.34) ** 2)) : 1), nu = kapot ? 10 : 1;
+  const schaal = (x0, x1, h, q, o, n = 1) => d.voeg(v.rooster(n, 14, (u, w) => { const x = mix(x0, x1, u); return [x, sin(w * PI) * h * deuk(x), 0.65 - cos(w * PI) * q]; }), o);
+  const wang = (x, h, q, binnen, naarRechts, o) => d.voeg(v.rooster(1, 14, (u, w) => { const a = (naarRechts ? 1 - w : w) * PI, m = mix(binnen, 1, u); return [x, sin(a) * h * m * deuk(x), 0.65 - cos(a) * q * m]; }), o);
+  schaal(-1, 1, 0.52, 0.65, hout, nu); schaal(0.96, -0.96, 0.45, 0.58, rood, nu);
+  for (const e of [-1, 1]) { wang(e * 0.99, 0.52, 0.65, 0, e > 0, hout); wang(e * 0.95, 0.52, 0.65, 0, e < 0, rood); }
+  for (const [x0, x1] of gaaf ? [[-1.04, -0.84], [0.84, 1.04], [-0.645, -0.475], [0.475, 0.645]] : [[-1.04, -0.84], [0.84, 1.04]]) {
+    schaal(x0, x1, 0.565, 0.7, beslag); wang(x0, 0.565, 0.7, 0.9, false, beslag); wang(x1, 0.565, 0.7, 0.9, true, beslag);
+    if (gaaf) for (const a of [0.9, 1.57, 2.2]) d.voeg(v.bol(0.04, 7, 5), { pos: [(x0 + x1) / 2, sin(a) * 0.575, 0.65 - cos(a) * 0.71], ...beslag });
+  }
+  if (kapot) {                                      // brede zigzagbarst over het deksel
+    const zig = [[0.38, 0.08], [0.06, 0.62], [0.38, 1.15], [0.08, 1.75], [0.3, 2.4]].map(([x, a]) => new THREE.Vector3(x, sin(a) * 0.54 * deuk(x) + 0.02, 0.65 - cos(a) * 0.67));
+    for (let i = 1; i < zig.length; i++) {
+      const p = zig[i - 1], q = zig[i], draai = new THREE.Matrix4().lookAt(p, q, new THREE.Vector3(0, 1, 0));
+      d.voeg(new THREE.BoxGeometry(0.13, 0.05, p.distanceTo(q) + 0.04).applyMatrix4(draai), { pos: [(p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2], ...zwart });
+    }
+  }
+  d.voeg(v.blok(2.04, 0.1, 0.07, 0.03, 1), { pos: [0, 0.03, 1.31], ...beslag }).voeg(v.blok(0.24, 0.3, 0.07, 0.04, 1), { pos: [0, -0.06, 1.36], ...beslag });
   return [b.geo(), d.geo()];
+}
+
+// Doek over een kist tot het startsein.
+function bouwDoek(THREE) {
+  const v = vormen(THREE), rondom = (q, r, y) => { const c = cos(q * 2 * PI), s = sin(q * 2 * PI); return [1.4 * r * sign(c) * abs(c) ** 0.6, y, r * sign(s) * abs(s) ** 0.6]; };
+  const plooi = (q, u) => u ** 0.35 * (1 + 0.07 * sin(q * 24 * PI) * u);
+  return new Bouwer(THREE).voeg(v.rooster(5, 24, (u, q) => rondom(q, plooi(q, u), 1.9 * (1 - u ** 4))), { laag: 'stof', maat: 0.9, relief: 1.4, kleur: '#7a45c4', kleur2: '#4a2486', ruw: 0.9 })
+    .voeg(v.rooster(1, 24, (u, q) => rondom(q, plooi(q, 1) * 1.03, 0.3 * (1 - u))), { kleur: '#f0c35a', metaal: 0.4, ruw: 0.35, gloei: 0.15 }).geo();   // gouden zoom
 }
 
 function bouwBoot(THREE) {
@@ -241,44 +319,64 @@ export function maakBeeld(THREE, scene) {
   const wormen = strooi(THREE, new Bouwer(THREE).voeg(v.bol(0.065, 6, 4), { kleur: '#ffffff', gloei: 0.9 }).geo(), WORM.map((_, i) => [0, -5, 0, 1, 0, i % 3 ? '#b6e83a' : '#ffc93a']), { schaduw: false });
   groep.add(boot, vissen, wormen, bouwStraal(THREE));
 
-  // vier kisten, hun deksels, twaalf edelstenen en het kruis waar je moet staan
-  const [kistGeo, dekselGeo] = bouwKist(THREE), nul = KISTEN.map((x) => [x, VOET, KIST_Z]), kisten = strooi(THREE, kistGeo, nul), deksels = strooi(THREE, dekselGeo, nul);
+  // per soort een eigen kist met deksel (twee gave, een versleten, een kapotte), doeken, edelstenen en kruisen
+  const nul = (n) => Array.from({ length: n }, () => [0, -5, 0]), kisten = {}, deksels = {};
+  for (const soort of SOORTEN) { const [kg, dg] = bouwKist(THREE, soort), n = soort === 3 ? 2 : 1; kisten[soort] = strooi(THREE, kg, nul(n)); deksels[soort] = strooi(THREE, dg, nul(n)); groep.add(kisten[soort], deksels[soort]); }
+  const doeken = strooi(THREE, bouwDoek(THREE), nul(4), { schaduw: false });
   const facet = v.draai([[0, -0.46], [0.42, 0.06], [0.29, 0.26], [0, 0.26]], 8).toNonIndexed(); facet.computeVertexNormals();
   const stenen = strooi(THREE, new Bouwer(THREE).voeg(facet, { kleur: '#ffffff', ruw: 0.08, gloei: 0.2, tint: (c, p, n, _, c2) => c2.setScalar(0.5 + 0.55 * max(0, n.y) + 0.45 * abs(n.x)) }).geo(), Array.from({ length: 12 }, (_, i) => [0, -5, 0, 1, 0, STEEN[i % 3]]));
-  const kb = new Bouwer(THREE).voeg(new THREE.RingGeometry(0.98, 1.1, 40).rotateX(-PI / 2), { pos: [0, 0.018, 0], kleur: '#ffffff', gloei: 0.2 });
-  for (const q of [-1, 1]) kb.voeg(v.blok(1.25, 0.05, 0.26, 0.024, 1), { pos: [0, 0.022, 0], rot: [0, q * PI / 4, 0], kleur: '#ffffff', gloei: 0.15, ruw: 0.5 });
-  const kruis = strooi(THREE, kb.geo(), KISTEN.map((x) => [x, 0, 0.1, 1, 0, '#e8603c']), { schaduw: false });
-  groep.add(kisten, deksels, stenen, kruis);
+  const kb = new Bouwer(THREE).voeg(new THREE.RingGeometry(0.62, 0.74, 32).rotateX(-PI / 2), { pos: [0, 0.018, 0], kleur: '#ffffff', gloei: 0.2 });
+  for (const q of [-1, 1]) kb.voeg(v.blok(0.8, 0.05, 0.18, 0.024, 1), { pos: [0, 0.022, 0], rot: [0, q * PI / 4, 0], kleur: '#ffffff', gloei: 0.15, ruw: 0.5 });
+  const kruis = strooi(THREE, kb.geo(), Array.from({ length: 4 }, () => [0, -5, 0, 1, 0, '#e8603c']), { schaduw: false });
+  groep.add(doeken, stenen, kruis);
 
   const zetPlek = (m, i, x, y, z, s = 1, ry = 0, rz = 0) => { o.position.set(x, y, z); o.rotation.set(0, ry, rz); o.scale.setScalar(s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.instanceMatrix.needsUpdate = true; };
   const klep = [0, 0, 0, 0], vaart = [0, 0, 0, 0], hup = [-9, -9, -9, -9], bezetWas = [false, false, false, false];
-  let openWas = false, gejuicht = false, druppel = 0, glans = 0, spat = 0;
+  let plaatsen = false, openWas = false, dichtWas = false, gejuicht = false, druppel = 0, glans = 0, spat = 0, schitter = 0, onthul = -9, rondeWas = 0;
 
   return {
     zet(staat) {
-      const open = staat.fase === 'open', k = klok.tijd.value, sinds = OPEN - staat.rest, voorbij = staat.t > 0 && klaar(staat), winnaars = voorbij ? rangorde(staat)[0] : [];
-      KISTEN.forEach((x, i) => {
-        const wie = staat.spelers.find((s) => s.kist === i), n = staat.inhoud[i];
-        if (wie && !bezetWas[i]) { hup[i] = k; fx.sterren(x, 1.3, KIST_Z + 0.5); }
+      const open = staat.fase === 'open', dicht = staat.fase === 'dicht', k = klok.tijd.value, sinds = OPEN - staat.rest, voorbij = staat.t > 0 && klaar(staat), winnaars = voorbij ? rangorde(staat)[0] : [];
+      const plek = kistPlekken(staat.spelers.length), STA = sta(staat.spelers.length);
+      if (!plaatsen) { plaatsen = true; groep.add(bouwPlaatsen(THREE, plek)); }
+      if (dichtWas && !dicht) { onthul = k; for (const [x, z] of plek) fx.sterren(x, 1.6, z + 0.5, '#fff2c0'); }
+      dichtWas = dicht;
+      if (staat.ronde !== rondeWas) { rondeWas = staat.ronde; klep.fill(0); vaart.fill(0); }
+      const flits = staat.fase === 'kies' && k > schitter;
+      if (flits) schitter = k + 0.16;
+      const teller = { 3: 0, 1: 0, 0: 0 };
+      plek.forEach(([x, z], i) => {
+        const wie = staat.spelers.find((s) => s.kist === i), n = staat.inhoud[i], j = teller[n]++;
+        if (wie && !bezetWas[i]) { hup[i] = k; fx.sterren(x, 1.3, z + 0.5); }
         bezetWas[i] = !!wie;
         // deksel met een veertje; een gekozen kist hupst en rammelt tot hij opengaat
         vaart[i] = (vaart[i] + ((open ? -1.95 : 0) - klep[i]) * 0.11) * 0.74; klep[i] = min(0, klep[i] + vaart[i]);
         const ram = wie && !open ? abs(sin(k * 9 + i)) * 0.06 : 0, plet = max(0, 1 - (k - hup[i]) * 3) * 0.16;
-        o.position.set(x, VOET + ram, KIST_Z); o.rotation.set(0, ram ? sin(k * 18 + i) * 0.02 : 0, 0); o.scale.set(1 + plet * 0.6, 1 - plet, 1 + plet * 0.6); o.updateMatrix(); kisten.setMatrixAt(i, o.matrix);
-        o2.position.set(0, 0.82, -0.65); o2.rotation.x = klep[i] - ram * 0.9; o2.updateMatrix(); deksels.setMatrixAt(i, M.multiplyMatrices(o.matrix, o2.matrix));
-        kruis.setColorAt(i, kleur.set(wie ? figuurInfo(wie.figuur).kleur : '#e8603c')); zetPlek(kruis, i, x, 0, 0.1, wie ? 1 : 1 + 0.05 * sin(k * 5 + i));
-        for (let j = 0; j < 3; j++) {               // stenen springen er een voor een uit en blijven draaien
-          const u = klem((sinds - 0.22 - j * 0.14) / 0.5), e = 1 - (1 - u) ** 3;
-          if (!open || j >= n || u === 0) zetPlek(stenen, i * 3 + j, 0, -5, 0, 0.001);
-          else zetPlek(stenen, i * 3 + j, x + (j - (n - 1) / 2) * 0.95 * e, 0.8 + 2.15 * e + sin(u * PI) * 0.9 + 0.07 * sin(k * 4 + j * 1.4), KIST_Z + 0.75 * e, 0.45 + 0.62 * e, k * 2.4 + j, 0.14 * sin(k * 2 + j));
+        // een gave kist veert vrolijk, de versleten staat stil, de kapotte hangt scheef
+        const veer = n === 3 && !wie && !dicht ? abs(sin(k * 5 + i * 2)) * 0.16 : 0, zak = n === 0 ? 0.15 : 0, groot = dicht ? 0.001 : MAAT;
+        o.position.set(x, VOET + ram + veer + zak * 0.7, z); o.rotation.set(0, ram ? sin(k * 18 + i) * 0.02 : 0, -zak); o.scale.set(groot * (1 + plet * 0.6), groot * (1 - plet), groot * (1 + plet * 0.6)); o.updateMatrix(); kisten[n].setMatrixAt(j, o.matrix);
+        o2.position.set(0, 0.82, -0.65); o2.rotation.set(klep[i] - ram * 0.9 - (n === 0 ? 0.08 : 0), 0, n === 1 ? 0.07 : 0); o2.updateMatrix(); deksels[n].setMatrixAt(j, M.multiplyMatrices(o.matrix, o2.matrix));
+        // het doek vliegt op het startsein omhoog
+        const weg = klem((k - onthul) / 0.25);
+        if (dicht) zetPlek(doeken, i, x, VOET, z);
+        else if (weg < 1) zetPlek(doeken, i, x, VOET + weg * 3, z, 1 - weg * 0.95, weg * 2);
+        else zetPlek(doeken, i, 0, -5, 0, 0.001);
+        if (flits && n === 3 && !wie) fx.spuit('ster', x + (Math.random() - 0.5) * 2.1, 0.4 + Math.random() * 1.3, z + 0.85, { n: 1, kleur: '#ffffff', snel: 0, omhoog: 0.25, val: 0, duur: 0.45, maat: 0.55, spreid: 0 });
+        if (flits && n === 0 && Math.random() < 0.15) fx.spuit('wolk', x + (Math.random() - 0.5) * 1.6, 0.35, z + 0.8, { n: 1, kleur: '#8d857b', snel: 0.2, omhoog: 0.3, val: 0, duur: 0.9, maat: 0.45 });
+        kruis.setColorAt(i, kleur.set(wie ? figuurInfo(wie.figuur).kleur : '#e8603c')); zetPlek(kruis, i, STA[i][0], dicht ? -5 : 0, STA[i][1], wie ? 1.15 : 1);
+        for (let q = 0; q < 3; q++) {               // stenen springen er een voor een uit en blijven draaien
+          const u = klem((sinds - 0.22 - q * 0.14) / 0.5), e = 1 - (1 - u) ** 3;
+          if (!open || q >= n || u === 0) zetPlek(stenen, i * 3 + q, 0, -5, 0, 0.001);
+          else zetPlek(stenen, i * 3 + q, x + (q - (n - 1) / 2) * 0.95 * e, 0.8 + 2.15 * e + sin(u * PI) * 0.9 + 0.07 * sin(k * 4 + q * 1.4), z + 0.75 * e, 0.45 + 0.62 * e, k * 2.4 + q, 0.14 * sin(k * 2 + q));
         }
         if (open && !openWas) {
-          if (n) { fx.vonken(x, 1.2, KIST_Z); fx.spuit('ster', x, 1.1, KIST_Z, { n: 5 + n * 5, kleur: ['#ffe27a', '#fff6cf', STEEN[i % 3]], snel: 1.8, omhoog: 4.2, val: 6, duur: 1.1, maat: 0.34, spreid: 0.5 }); }
-          else fx.spuit('wolk', x, 1.1, KIST_Z, { n: 12, kleur: ['#cdbfae', '#a99c92'], snel: 1, omhoog: 1.6, val: 0.4, duur: 1.3, maat: 0.8, spreid: 0.6 });
-          if (n === 3) for (let q = 0; q < 2; q++) fx.confetti(x, 1.8 + q * 0.6, KIST_Z + 0.4);
+          if (n) { fx.vonken(x, 1.2, z); fx.spuit('ster', x, 1.1, z, { n: 5 + n * 5, kleur: ['#ffe27a', '#fff6cf', STEEN[i % 3]], snel: 1.8, omhoog: 4.2, val: 6, duur: 1.1, maat: 0.34, spreid: 0.5 }); }
+          else fx.spuit('wolk', x, 1.1, z, { n: 12, kleur: ['#cdbfae', '#a99c92'], snel: 1, omhoog: 1.6, val: 0.4, duur: 1.3, maat: 0.8, spreid: 0.6 });
+          if (n === 3) fx.confetti(x, 1.8, z + 0.4);
         }
       });
-      kisten.instanceMatrix.needsUpdate = deksels.instanceMatrix.needsUpdate = kruis.instanceColor.needsUpdate = true; openWas = open;
+      for (const soort of SOORTEN) kisten[soort].instanceMatrix.needsUpdate = deksels[soort].instanceMatrix.needsUpdate = true;
+      kruis.instanceColor.needsUpdate = true; openWas = open;
       for (const s of staat.spelers) {
         if (!poppen.has(s.id)) { const houder = new THREE.Group(), figuur = maakFiguur(s.figuur, THREE); houder.add(figuur, spelerRing(THREE, figuurInfo(s.figuur).kleur)); houder.position.set(s.x, 0, s.z); groep.add(houder); poppen.set(s.id, { houder, figuur }); }
         const { houder, figuur } = poppen.get(s.id), n = open && sinds > 0.45 ? staat.inhoud[s.kist] : -1, d = s.kijk - houder.rotation.y;

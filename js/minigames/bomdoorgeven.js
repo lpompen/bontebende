@@ -1,13 +1,17 @@
 // Tikkende Bom: wie de bom heeft loopt naar een ander (aanraken, of de knop als je dichtbij bent).
 // Gaat hij af, dan is de houder af (confetti). De lont is steeds even willekeurig, wie hem ook vasthoudt.
+// Met twee spelers is een knal niet genoeg: ieder heeft twee levens (hartjes), dus best van drie lonten.
 import { Bouwer, glad, klok, maakEffecten, maakPubliek, mix, ruis, spelerRing, stand, strooi, stukken, toeval, vormen, zetThema } from '../bouw.js';
 import { maakFiguur, figuurInfo, ruimOp } from '../figuren.js';
 
 export const meta = { id: 'bomdoorgeven', titel: 'Tikkende Bom', uitleg: 'Heb jij de bom? Geef hem snel aan een ander!', duurSec: 45 };
 
-const LOOP = 5, MET_BOM = 6.2, RAAK = 1.35, GREEP = 2.3, VAST = 0.8, PAUZE = 1.5;
+// TERUG: zo lang kan de bom niet terug naar wie hem net weggaf (anders wordt het overgooien tussen twee).
+const LOOP = 5, MET_BOM = 6.2, RAAK = 1.35, GREEP = 2.3, VAST = 0.8, PAUZE = 1.5, TERUG = 2.5;
 const in_ = (staat) => staat.spelers.filter((s) => !s.uit);
 const afstand = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+// Aan wie de houder de bom kwijt kan, dichtstbijzijnde eerst.
+const doelen = (staat, h) => in_(staat).filter((s) => s !== h && !(staat.terug > 0 && s.id === staat.gever)).sort((a, b) => afstand(h, a) - afstand(h, b));
 
 function geefBom(staat) {
   const over = in_(staat);
@@ -15,16 +19,23 @@ function geefBom(staat) {
   staat.lont = 7 + Math.random() * 4;
   staat.leeft = 0;
   staat.vast = VAST;
+  staat.gever = null;
+  staat.terug = 0;
   staat.knal = null;
   staat.tekst = '';
 }
 
+// Startplekken per aantal: naast elkaar, in een gelijkzijdige driehoek, op de vier hoeken.
+const PLEKKEN = { 2: [[-4, 0], [4, 0]], 3: [[0, -4], [3.46, 2], [-3.46, 2]], 4: [[-4, -2.5], [4, -2.5], [-4, 2.5], [4, 2.5]] };
+
 export function start(spelers) {
+  const levens = spelers.length === 2 ? 2 : 1;
   const staat = {
-    t: 0, houder: null, lont: 0, leeft: 0, vast: 0, wacht: 0, knal: null, tekst: '',
-    spelers: spelers.map((s, i) => ({ ...s, x: i % 2 ? 4 : -4, z: i < 2 ? -2.5 : 2.5, kijk: 0, uit: false, uitT: 0, vorige: false })),
+    t: 0, houder: null, lont: 0, leeft: 0, vast: 0, gever: null, terug: 0, wacht: 0, knal: null, tekst: '',
+    spelers: spelers.map((s, i) => { const [x, z] = PLEKKEN[spelers.length][i]; return { ...s, x, z, kijk: 0, levens, uit: false, uitT: 0, vorige: false }; }),
   };
   geefBom(staat);
+  if (levens > 1) staat.tekst = 'Twee keer boem is af';
   return staat;
 }
 
@@ -45,19 +56,21 @@ export function stap(staat, invoer, dt) {
   } else {
     const h = over.find((s) => s.id === staat.houder);
     staat.vast = Math.max(0, staat.vast - dt);
+    staat.terug = Math.max(0, staat.terug - dt);
     staat.leeft += dt;
     staat.lont -= dt;
+    if (staat.leeft > 2.5) staat.tekst = '';
     if (staat.vast === 0) {
       const druk = invoer[h.id].actie && !h.vorige;
-      const doel = over.filter((s) => s !== h).sort((a, b) => afstand(h, a) - afstand(h, b))[0];
-      if (doel && afstand(h, doel) <= (druk ? GREEP : RAAK)) { staat.houder = doel.id; staat.vast = VAST; }
+      const doel = doelen(staat, h)[0];
+      if (doel && afstand(h, doel) <= (druk ? GREEP : RAAK)) { staat.gever = h.id; staat.terug = TERUG; staat.houder = doel.id; staat.vast = VAST; }
     }
     if (staat.lont <= 0) {
       const af = staat.spelers.find((s) => s.id === staat.houder);
-      af.uit = true;
-      af.uitT = staat.t;
+      af.levens -= 1;
+      if (af.levens <= 0) { af.uit = true; af.uitT = staat.t; }
       staat.knal = { x: af.x, z: af.z, leeft: 0 };
-      staat.tekst = `Boem! ${af.naam} is af`;
+      staat.tekst = af.uit ? `Boem! ${af.naam} is af` : `Boem! ${af.naam}: nog een hartje`;
       staat.houder = null;
       staat.wacht = PAUZE;
     }
@@ -79,10 +92,12 @@ export function bot(staat, spelerId) {
   if (s.uit) return { x: 0, y: 0, actie: false };
   let dx = -s.x * 0.15, dz = -s.z * 0.25, actie = false;
   if (h === s) {
-    const doel = in_(staat).filter((p) => p !== s).sort((a, b) => afstand(s, a) - afstand(s, b))[0];
-    if (doel) {
-      dx = doel.x - s.x; dz = doel.z - s.z;
-      actie = staat.vast === 0 && afstand(s, doel) < GREEP && !s.vorige;
+    const doel = doelen(staat, s)[0];
+    // met twee kan hij de bom even niet kwijt: blijf de ander dan toch achterna zitten
+    const jacht = doel ?? (staat.spelers.length === 2 ? in_(staat).find((p) => p !== s) : undefined);
+    if (jacht) {
+      dx = jacht.x - s.x; dz = jacht.z - s.z;
+      actie = !!doel && staat.vast === 0 && afstand(s, doel) < GREEP && !s.vorige;
     }
   } else if (h) {
     // weg van de bom; bij een muur er langs in plaats van in de hoek
@@ -102,8 +117,8 @@ const THEMA = {
   hemel: '#ffe3f4', bodem: '#6a4a86', vulKracht: 0.6, rand: '#a9c4ff', randKracht: 1.3, mist: [30, 95], mistKleur: '#8a5a9c', wolk: 0, sterren: 0, schaduw: 14,
 };
 const ZOET = ['#ff8fb6', '#ffd65c', '#5fc9d8', '#8fdc96', '#b799f2'];
-// Wie af is, vliegt naar zijn eigen cakeje achter de taart.
-const CAKEJE = [[-6, -8.3], [-2, -8.9], [2, -8.9], [6, -8.3]], CAKETOP = -0.72;
+// Wie af is, vliegt naar zijn eigen cakeje achter de taart. Per aantal spelers, op volgorde van de lijst.
+const CAKEJES = { 2: [[-2, -8.9], [2, -8.9]], 3: [[-4, -8.6], [0, -9], [4, -8.6]], 4: [[-6, -8.3], [-2, -8.9], [2, -8.9], [6, -8.3]] }, CAKETOP = -0.72;
 const LONT = 11, KRALEN = 30;                      // een volle lont duurt 11 s; zoveel kralen is hij lang
 const kant = (a, r = 1) => { const c = cos(a), s = sin(a); return [LANG * r * sign(c) * abs(c) ** 0.62, DIEP * r * sign(s) * abs(s) ** 0.62]; };
 // n punten op gelijke afstand langs de rand.
@@ -143,6 +158,15 @@ function bouwTaart(THREE, b, r) {
   for (let i = 0; i < 130; i++) { const [x, z] = kant(r() * 2 * PI, 0.9 + r() * 0.04); b.voeg(new THREE.BoxGeometry(0.17, 0.05, 0.055), { pos: [x, 0.03, z], rot: [0, r() * 3, 0], kleur: ZOET[i % 5], ruw: 0.4 }); }
 }
 
+// cakeje: geplooid papier en een toef
+function cakeje(THREE, b, x, z, m, papier, room, bes) {
+  const v = vormen(THREE);
+  b.voeg(v.rooster(1, 44, (u, w) => { const a = w * 2 * PI, k = (0.78 + u * 0.3) * (1 + 0.045 * (round(w * 44) % 2 ? 1 : -1)) * m; return [cos(a) * k, u * 1.05 * m, sin(a) * k]; }, true), { pos: [x, TAFEL, z], laag: 'strepen', uv: [22, 1, true], kleur: papier, kleur2: '#fff4ea', ruw: 0.7 });
+  b.voeg(v.draai([[1.08, 1], [1.16, 1.18], [1.04, 1.36], [0.94, 1.38], [0.98, 1.52], [0.84, 1.72], [0.7, 1.74], [0.5, 1.9], [0, 1.95]].map(([a, c]) => [a * m, c * m]), 24), { pos: [x, TAFEL, z], laag: 'ruis', maat: 1.2, relief: 0.3, kleur: room, kleur2: '#fff6e8', ruw: 0.4 });
+  for (let i = 0; i < 12; i++) { const a = i * 2.4, k = (0.82 + (i % 3) * 0.1) * m; b.voeg(new THREE.BoxGeometry(0.2, 0.07, 0.07), { pos: [x + cos(a) * k, TAFEL + (1.79 - (i % 3) * 0.17) * m, z + sin(a) * k], rot: [0, i, 0.3], kleur: ZOET[(i + 2) % 5] }); }
+  if (bes) b.voeg(v.bol(0.32 * m, 12, 9), { pos: [x, TAFEL + 2.15 * m, z], kleur: bes, ruw: 0.15 }).voeg(v.slang([[0, 0.25, 0], [0.1, 0.55, 0], [0.34, 0.72, 0]], 0.035, { nu: 4, nv: 4 }), { pos: [x, TAFEL + 2.15 * m, z], kleur: '#5b8f3d' });
+}
+
 function bouwZaal(THREE, b, l, r) {
   const v = vormen(THREE), s = stukken(THREE);
   // tafelkleed, vloer en wanden
@@ -175,15 +199,8 @@ function bouwZaal(THREE, b, l, r) {
     for (const m of [-1, 1]) for (const n of [-1, 1]) b.voeg(v.slang([[0, 0, 0], [m * 0.42, 0.42, n * 0.18], [m * 0.95, 0.36, n * 0.42], [m * 0.6, 0.06, n * 0.28], [0, 0.03, 0]], [0.1, 0.17, 0.2, 0.15, 0.08], { nu: 7, nv: 5, plat: 0.45 }), { ...op(h + 0.1), ...glans });
     b.voeg(v.bol(0.2, 9, 6), { ...op(h + 0.18), ...glans });
   }
-  // cakejes: geplooid papier en een toef. Op de vier achter de taart zitten spelers die af zijn.
-  const cakeje = (x, z, m, papier, room, bes) => {
-    b.voeg(v.rooster(1, 44, (u, w) => { const a = w * 2 * PI, k = (0.78 + u * 0.3) * (1 + 0.045 * (round(w * 44) % 2 ? 1 : -1)) * m; return [cos(a) * k, u * 1.05 * m, sin(a) * k]; }, true), { pos: [x, TAFEL, z], laag: 'strepen', uv: [22, 1, true], kleur: papier, kleur2: '#fff4ea', ruw: 0.7 });
-    b.voeg(v.draai([[1.08, 1], [1.16, 1.18], [1.04, 1.36], [0.94, 1.38], [0.98, 1.52], [0.84, 1.72], [0.7, 1.74], [0.5, 1.9], [0, 1.95]].map(([a, c]) => [a * m, c * m]), 24), { pos: [x, TAFEL, z], laag: 'ruis', maat: 1.2, relief: 0.3, kleur: room, kleur2: '#fff6e8', ruw: 0.4 });
-    for (let i = 0; i < 12; i++) { const a = i * 2.4, k = (0.82 + (i % 3) * 0.1) * m; b.voeg(new THREE.BoxGeometry(0.2, 0.07, 0.07), { pos: [x + cos(a) * k, TAFEL + (1.79 - (i % 3) * 0.17) * m, z + sin(a) * k], rot: [0, i, 0.3], kleur: ZOET[(i + 2) % 5] }); }
-    if (bes) b.voeg(v.bol(0.32 * m, 12, 9), { pos: [x, TAFEL + 2.15 * m, z], kleur: bes, ruw: 0.15 }).voeg(v.slang([[0, 0.25, 0], [0.1, 0.55, 0], [0.34, 0.72, 0]], 0.035, { nu: 4, nv: 4 }), { pos: [x, TAFEL + 2.15 * m, z], kleur: '#5b8f3d' });
-  };
-  CAKEJE.forEach(([x, z], i) => cakeje(x, z, 1, ['#5fc9d8', '#b799f2', '#ffd65c', '#ff8fb6'][i], ['#ffc4d8', '#fff0c9', '#cfeee0', '#dcd0fb'][i]));
-  cakeje(-16.5, -5.5, 1.3, '#ff8fb6', '#fff0c9', '#a8326f'); cakeje(13, 7, 1.15, '#5fc9d8', '#ffc4d8', '#a8326f'); cakeje(0, -11.8, 0.95, '#8fdc96', '#ffc4d8', '#a8326f');
+  // sier-cakejes; die voor de afvallers komen er bij de eerste zet bij, een per speler
+  cakeje(THREE, b, -16.5, -5.5, 1.3, '#ff8fb6', '#fff0c9', '#a8326f'); cakeje(THREE, b, 13, 7, 1.15, '#5fc9d8', '#ffc4d8', '#a8326f'); cakeje(THREE, b, 0, -11.8, 0.95, '#8fdc96', '#ffc4d8', '#a8326f');
   // glazen limonade met rietje, feesthoedjes, lolly's en serpentines
   const wit = new THREE.Color('#f4fbff');
   for (const [x, z, k] of [[-8.9, -11, '#ffd66a'], [9.2, -7.4, '#ff9ec4'], [15.6, 3.6, '#9fe0c0']]) {
@@ -245,10 +262,22 @@ export function maakBeeld(THREE, scene) {
   groep.add(bom, gevaar, gloed, klodder);
 
   const zetPlek = (m, i, x, y, z, s = 1, ry = 0, sy = s) => { o.position.set(x, y, z); o.rotation.set(0, ry, 0); o.scale.set(s, sy, s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.instanceMatrix.needsUpdate = true; };
-  function nieuwePop(s) {
+  function nieuwePop(s, n) {
     const houder = new THREE.Group(), figuur = maakFiguur(s.figuur, THREE), ring = spelerRing(THREE, figuurInfo(s.figuur).kleur);
     houder.add(figuur, ring); houder.position.set(s.x, 0, s.z); groep.add(houder);
-    return { houder, figuur, ring, van: null, geland: false };
+    // met twee spelers: twee hartjes voor je voeten, een grijs hartje is een knal
+    const harten = n > 2 ? [] : [-0.36, 0.36].map((x) => { const m = new THREE.Mesh(hartGeo, new THREE.MeshBasicMaterial()); m.position.set(x, 0.25, 0.95); m.rotation.x = -0.75; houder.add(m); return m; });
+    return { houder, figuur, ring, harten, van: null, geland: false };
+  }
+  const hart = new THREE.Shape();
+  hart.moveTo(0, -0.24); hart.bezierCurveTo(-0.46, 0.04, -0.18, 0.36, 0, 0.1); hart.bezierCurveTo(0.18, 0.36, 0.46, 0.04, 0, -0.24);
+  const hartGeo = new THREE.ShapeGeometry(hart, 10);
+  let cakejes = false;
+  function zetCakejes(n) {
+    const cb = new Bouwer(THREE);
+    CAKEJES[n].forEach(([x, z], i) => cakeje(THREE, cb, x, z, 1, ['#5fc9d8', '#b799f2', '#ffd65c', '#ff8fb6'][i], ['#ffc4d8', '#fff0c9', '#cfeee0', '#dcd0fb'][i]));
+    groep.add(cb.mesh());
+    cakejes = true;
   }
   const plek = new THREE.Vector3();
   let houderWas = null, knalWas = false, knallen = 0, sproei = 0, snipper = 0, gejuicht = false;
@@ -256,11 +285,13 @@ export function maakBeeld(THREE, scene) {
   return {
     zet(staat) {
       const t = staat.t, k = klok.tijd.value, voorbij = t > 0 && klaar(staat);
+      if (!cakejes) zetCakejes(staat.spelers.length);
       staat.spelers.forEach((s, i) => {
-        if (!poppen.has(s.id)) poppen.set(s.id, nieuwePop(s));
+        if (!poppen.has(s.id)) poppen.set(s.id, nieuwePop(s, staat.spelers.length));
         const p = poppen.get(s.id), h = p.houder;
+        p.harten.forEach((m, j) => { m.visible = !s.uit; m.material.color.set(j < s.levens ? '#ff3355' : '#6a6478'); });
         if (s.uit) {                                // met een boog van de taart naar het eigen cakeje
-          p.van ??= h.position.clone(); const u = Math.min(1, (t - s.uitT) / 1.1), [x, z] = CAKEJE[i];
+          p.van ??= h.position.clone(); const u = Math.min(1, (t - s.uitT) / 1.1), [x, z] = CAKEJES[staat.spelers.length][i];
           h.position.set(mix(p.van.x, x, u), mix(0, CAKETOP, u) + sin(u * PI) * 3.2, mix(p.van.z, z, u)); h.rotation.y = u < 1 ? u * 4 * PI : 0;
           if (u === 1 && !p.geland) { p.geland = true; fx.stof(x, CAKETOP, z, '#fff0f6'); }
           stand(p.figuur, u < 1 ? 'val' : voorbij ? 'juich' : t - s.uitT < 4 ? 'baal' : ''); p.ring.visible = false; return;
@@ -268,6 +299,8 @@ export function maakBeeld(THREE, scene) {
         h.position.x += (s.x - h.position.x) * 0.4; h.position.z += (s.z - h.position.z) * 0.4;
         const d = s.kijk - h.rotation.y; h.rotation.y += atan2(sin(d), cos(d)) * 0.3;
         stand(p.figuur, voorbij ? 'juich' : '');
+        // wie de bom net weggaf is even veilig: zijn ring is groter en klopt
+        p.ring.scale.setScalar(staat.terug > 0 && s.id === staat.gever ? 1.35 + sin(k * 12) * 0.1 : 1);
       });
 
       const h = poppen.get(staat.houder), heeft = !!h && !voorbij;
@@ -280,7 +313,7 @@ export function maakBeeld(THREE, scene) {
         romp.setColorAt(0, kleur.set('#232a66').lerp(heet, tik * (0.25 + bijna * 0.6))); romp.instanceColor.needsUpdate = true;
         lont.count = Math.max(1, Math.ceil(rest * KRALEN)); vonk.position.set(...lontPlek(rest)); vonk.rotation.set(k * 9, k * 13, 0); vonk.scale.setScalar(1 + sin(k * 34) * 0.3);
         if (k > sproei) { sproei = k + 0.05; vonk.updateWorldMatrix(true, false); const q = o.position.setFromMatrixPosition(vonk.matrixWorld); fx.spuit('vonk', q.x, q.y, q.z, { n: 2, kleur: ['#ffd23f', '#ff8a2a'], snel: 1.3, omhoog: 1.8, val: 6, duur: 0.45, maat: 0.3, spreid: 0.05 }); }
-        gevaar.position.set(x, 0, z); gevaar.rotation.y = k * 0.9; gevaar.visible = staat.vast === 0; gloed.position.set(x, 0, z); gloed.scale.setScalar(1 + tik * 0.22);
+        gevaar.position.set(x, 0, z); gevaar.rotation.y = k * 0.9; gevaar.visible = staat.vast === 0 && !(staat.spelers.length === 2 && staat.terug > 0); gloed.position.set(x, 0, z); gloed.scale.setScalar(1 + tik * 0.22);
       }
       houderWas = heeft ? staat.houder : null;
 
@@ -298,6 +331,6 @@ export function maakBeeld(THREE, scene) {
       kaarsen.forEach(([x, z], i) => zetPlek(vlammen, i, x + sin(k * 7 + i * 3) * 0.012, 1.03, z, 1 + 0.12 * sin(k * 11 + i * 2), 0, 1 + 0.22 * sin(k * 13 + i * 5)));
       if (k > snipper) { snipper = k + 0.3; fx.spuit('snipper', (Math.random() - 0.5) * 26, 3.5, -7 - Math.random() * 5, { n: 1, kleur: ZOET, snel: 0.4, omhoog: 0, val: 2.2, duur: 4, maat: 0.28 }); }
     },
-    weg() { thema.weg(); ruimOp(groep); poppen.clear(); },
+    weg() { thema.weg(); hartGeo.dispose(); ruimOp(groep); poppen.clear(); },
   };
 }

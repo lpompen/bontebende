@@ -1,9 +1,9 @@
 // Offline opslag. Nieuwe modules hier toevoegen; js/main.js registreert deze worker.
-const CACHE = 'bontebende-1.1.0';
+const CACHE = 'bontebende-1.2.0';
 const FILES = [
   './', './index.html', './style.css', './manifest.webmanifest',
   ...['config', 'versie', 'spelkern', 'minigame', 'net', 'bouw', 'figuren', 'feest', 'bot', 'rad', 'verloop', 'invoer', 'scherm', 'synth', 'audio', 'ui', 'main'].map(n => `./js/${n}.js`),
-  ...['index', 'duwplateau', 'muntenvangen', 'balkspringen', 'sprintrace', 'volgordetegels', 'ballon', 'wegvallendetegels', 'kleurvlak', 'bomdoorgeven', 'kistkiezen'].map(n => `./js/minigames/${n}.js`),
+  ...['index', 'duwplateau', 'muntenvangen', 'balkspringen', 'sprintrace', 'ballon', 'wegvallendetegels', 'kleurvlak', 'bomdoorgeven', 'kistkiezen', 'hengelen', 'uilenwacht', 'kroonjacht', 'verfstrijd', 'krukkendans', 'tikkertje', 'verfballen', 'schietkraam', 'schapendrijven', 'rollendetonnen', 'vloedgolf', 'sjoelbaan'].map(n => `./js/minigames/${n}.js`),
   './js/vendor/three.module.js', './js/vendor/LICENSE.txt',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];

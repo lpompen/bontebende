@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Bonte Bende",
   "short_name": "Bonte Bende",
-  "description": "Feestspel voor het gezin met tien minigames.",
+  "description": "Feestspel voor het gezin met minigames.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

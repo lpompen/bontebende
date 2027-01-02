@@ -10,7 +10,7 @@
  * @property {string} naam      naam voor in beeld
  * @property {string} figuur    id uit FIGUREN (js/figuren.js)
  * @property {boolean} computer
- * Er zijn altijd precies 4 spelers (lege plekken zijn computers).
+ * Er zijn 2, 3 of 4 spelers (computers vullen aan); de id's sluiten niet altijd aan (p1 en p4 kan).
  */
 
 /**

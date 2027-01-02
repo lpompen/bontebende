@@ -6,7 +6,29 @@ import { maakFeest } from './feest.js';
 import { maakFiguur, figuurInfo, ruimOp } from './figuren.js';
 
 // Toestel herkennen aan de maat; er is geen keuzescherm.
-export const indeling = (breed, hoog) => ({ draai: hoog > breed, toestel: Math.min(breed, hoog) >= 700 ? 'tablet' : 'telefoon' });
+export const indeling = (breed, hoog) => ({ toestel: Math.min(breed, hoog) >= 700 ? 'tablet' : 'telefoon' });
+
+// Hier loopt de score vanzelf of per tik op: geen gouden flits en geen zwevende getallen.
+const DOORLOPEND = ['ballon', 'wegvallendetegels', 'kroonjacht', 'verfstrijd', 'sjoelbaan'];
+// Wat er voor speler id veranderde tussen twee staten: flits 'goed', 'slecht' of null, erbij = het zwevende getal.
+// "Slecht nieuws" per minigame:
+//   duwplateau: geraakt loopt op (geduwd), score omlaag (leven kwijt), uit
+//   muntenvangen: niets (er zijn geen minpunten)
+//   balkspringen: uit          sprintrace: val loopt op (struikelen)
+//   ballon: uit en score omlaag (knal)    wegvallendetegels: uit         kleurvlak: straf loopt op (laatste)
+//   bomdoorgeven: je krijgt de bom (staat.houder), uit                   kistkiezen: niets (inhoud is 0 tot 3)
+//   hengelen: fout (te vroeg)     uilenwacht, kroonjacht, verfballen: geraakt loopt op     krukkendans: straf, fout
+//   tikkertje: je wordt tikker (staat.tikker)     schietkraam: score omlaag (stinkbom)     schapendrijven: niets
+//   verfstrijd: niets (de score zakt vanzelf als een ander over jouw verf loopt)
+export function nieuws(spelId, oud, nieuw, id) {
+  const was = oud.spelers.find((s) => s.id === id), is = nieuw.spelers.find((s) => s.id === id);
+  if (!was || !is) return { flits: null, erbij: 0 };
+  const erbij = DOORLOPEND.includes(spelId) ? 0 : (is.score ?? 0) - (was.score ?? 0);
+  const slecht = erbij < 0 || (is.uit && !was.uit) || (is.fout && !was.fout)
+    || is.val > was.val || is.straf > was.straf || is.geraakt > was.geraakt
+    || (spelId === 'bomdoorgeven' && nieuw.houder === id && oud.houder !== id) || (nieuw.tikker === id && oud.tikker !== id);
+  return { flits: slecht ? 'slecht' : erbij > 0 ? 'goed' : null, erbij };
+}
 
 const RICHTING = new THREE.Vector3(...CAMERA.positie).normalize();
 // Kleinste camera-afstand waarbij het hele speelveld in beeld is, met ruimte voor de balk boven en de duimen opzij.
@@ -112,6 +134,7 @@ export function maakScherm(canvas) {
     beeld?.weg();
     // De pijl moet opnieuw zoeken: weg() haalt alleen de bovenste groep weg, de oude figuur houdt zijn parent.
     mijnGroep = null;
+    for (const z of zwevers.splice(0)) z.el.remove();
     sleutel = nieuweSleutel; soort = nieuweSoort; beweeg = null; vlucht = 1;
     beeld = bouw(); regelaar.rust();
     richt();
@@ -164,23 +187,69 @@ export function maakScherm(canvas) {
   // De pijl "jij": gewone HTML boven het canvas, elk beeld boven de eigen figuur gezet.
   const pijl = document.getElementById('jij'), kop = new THREE.Vector3();
   let spel = null, mijn = '', mijnGroep = null;
+  function zoek(figuurId) {
+    let groep = null;
+    scene.traverse((o) => { if (!groep && o.userData.figuur === figuurId) groep = o; });
+    return groep;
+  }
+  // Schermplek boven een figuur, of null als die niet in beeld is.
+  function plek(groep, hoog) {
+    for (let o = groep; o; o = o.parent) if (!o.visible) return null;
+    groep.localToWorld(kop.set(0, hoog, 0)).project(camera);
+    if (Math.abs(kop.x) >= 1 || Math.abs(kop.y) >= 1.2 || kop.z >= 1) return null;
+    return [(kop.x + 1) / 2 * canvas.clientWidth, Math.max(48, (1 - kop.y) / 2 * canvas.clientHeight)];
+  }
   function wijs() {
-    let zien = soort === 'spel' && !!mijn;
-    if (zien && (mijnGroep?.userData.figuur !== mijn || !mijnGroep.parent)) {
-      mijnGroep = null;
-      scene.traverse((o) => { if (!mijnGroep && o.userData.figuur === mijn) mijnGroep = o; });
-    }
-    zien &&= !!mijnGroep;
-    for (let o = mijnGroep; zien && o; o = o.parent) zien = o.visible;
-    if (zien) {
-      mijnGroep.localToWorld(kop.set(0, 1.75, 0)).project(camera);
-      zien = Math.abs(kop.x) < 1 && Math.abs(kop.y) < 1.2 && kop.z < 1;
-    }
-    pijl.hidden = !zien;
-    if (zien) pijl.style.transform = `translate(${(kop.x + 1) / 2 * canvas.clientWidth}px, ${Math.max(48, (1 - kop.y) / 2 * canvas.clientHeight)}px)`;
+    const zien = soort === 'spel' && !!mijn;
+    if (zien && (mijnGroep?.userData.figuur !== mijn || !mijnGroep.parent)) mijnGroep = zoek(mijn);
+    const p = zien && mijnGroep ? plek(mijnGroep, 1.75) : null;
+    pijl.hidden = !p;
+    if (p) pijl.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
+    for (const z of zwevers) zetZwever(z);
+  }
+
+  // Zwevende getallen bij de figuren: zelfde techniek als de pijl, hooguit vijf tegelijk.
+  const zwevers = [];
+  function zetZwever(z) {
+    const p = plek(z.groep, 1.4);
+    if (!p) return;                          // uit beeld (in het water gevallen): blijft staan waar hij was
+    z.el.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
+    z.el.hidden = false;
+  }
+  function weg(z) {
+    const i = zwevers.indexOf(z);
+    if (i >= 0) zwevers.splice(i, 1);
+    z.el.remove();
+  }
+  function zweef(figuurId, erbij) {
+    const groep = soort === 'spel' ? zoek(figuurId) : null;
+    if (!groep) return;
+    if (zwevers.length >= 5) weg(zwevers[0]);
+    const el = document.createElement('div'), tekst = document.createElement('b');
+    el.className = 'zweef'; el.hidden = true; el.setAttribute('aria-hidden', 'true');
+    tekst.textContent = erbij > 0 ? `+${erbij}` : String(erbij);
+    el.style.setProperty('--kleur', figuurInfo(figuurId).kleur);
+    el.append(tekst); pijl.after(el);
+    const z = { el, groep };
+    zwevers.push(z); zetZwever(z);
+    setTimeout(() => weg(z), 800);
+  }
+
+  // Lichte flits langs de schermrand; rustig, hooguit een paar per seconde. Slecht nieuws mag goud wel opvolgen.
+  const rand2 = document.getElementById('flits');
+  let flitsT = -Infinity, flitsSoort = '';
+  function flits(nieuweSoort) {
+    const t = performance.now();
+    if (t - flitsT < 400 && !(nieuweSoort === 'slecht' && flitsSoort === 'goed')) return;
+    flitsT = t; flitsSoort = nieuweSoort;
+    rand2.dataset.soort = nieuweSoort;
+    // Bij minder beweging blijft de rand even vol staan en verdwijnt dan, zonder uitvloeien.
+    const rustig = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    rand2.animate([{ opacity: 1 }, { opacity: rustig ? 1 : 0 }], { duration: 300, easing: 'ease-in' });
+    if (nieuweSoort === 'slecht') navigator.vibrate?.(60);   // Android; iPhone en iPad kennen dit niet
   }
   return {
-    figuur, podium, renderer, scene,
+    figuur, podium, renderer, scene, flits, zweef,
     // sleutel: uniek per ronde, zodat elke ronde met een vers beeld begint. fase: van het verloop, voor het openingsshot.
     // ikFiguur: het figuur-id van dit toestel, voor de pijl. Alleen tijdens aftellen en spelen.
     spel(nieuweSleutel, mg, staat, fase = 'spel', ikFiguur = '') {

@@ -15,7 +15,7 @@ export function start(spelers) {
   return {
     t: 0, straal: STRAAL, hoek: 0, tekst: 'Blijf erop!',
     spelers: spelers.map((s, i) => {
-      const a = draai + i * Math.PI / 2;
+      const a = draai + i * Math.PI * 2 / spelers.length;
       return { ...s, x: Math.cos(a) * 2.6, z: Math.sin(a) * 2.6, vx: 0, vz: 0, kijk: a + Math.PI, stoot: 0, wacht: 0, geraakt: 0, vast: false, score: LEVENS, weg: 0, viel: 0, uit: false, uitT: 0 };
     }),
   };
@@ -46,7 +46,7 @@ export function stap(staat, invoer, dt) {
     p.x += p.vx * dt; p.z += p.vz * dt;
     [p.x, p.z] = [p.x * c - p.z * s, p.x * s + p.z * c]; // de schijf neemt iedereen mee
   }
-  for (const p of duwers) duw(p, levend, staat.straal); // na het bewegen, zodat de volgorde van spelers niet uitmaakt
+  duw(duwers, levend, staat.straal); // na het bewegen, zodat de volgorde van spelers niet uitmaakt
   // alle botsingen eerst uitrekenen en dan pas verrekenen: anders maakt de volgorde van spelers uit
   const erbij = levend.map(() => ({ x: 0, z: 0, vx: 0, vz: 0 }));
   for (let a = 0; a < levend.length; a++) for (let b = a + 1; b < levend.length; b++) botsing(levend[a], levend[b], erbij[a], erbij[b]);
@@ -59,14 +59,21 @@ export function stap(staat, invoer, dt) {
   return staat;
 }
 
-function duw(p, levend, straal) {
-  const kx = Math.cos(p.kijk), kz = Math.sin(p.kijk), snel = duwAfstand(straal) * REM;
-  p.vx += kx * 2.5; p.vz += kz * 2.5; // klein uitvalletje
-  for (const q of levend) {
-    const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
-    if (q === p || !d || d > BEREIK || (dx * kx + dz * kz) / d < 0.5) continue;
-    q.vx = dx / d * snel; q.vz = dz / d * snel; q.geraakt = VERDOOFD;
+// Alle duwen van deze tik tegelijk: eerst de uitvalletjes, dan de treffers. Anders wint bij twee duwen op
+// hetzelfde moment de speler die later in de lijst staat.
+function duw(duwers, levend, straal) {
+  const snel = duwAfstand(straal) * REM, raak = new Map();
+  for (const p of duwers) {
+    const kx = Math.cos(p.kijk), kz = Math.sin(p.kijk);
+    for (const q of levend) {
+      const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
+      if (q === p || !d || d > BEREIK || (dx * kx + dz * kz) / d < 0.5) continue;
+      const [x, z, n] = raak.get(q) ?? [0, 0, 0];
+      raak.set(q, [x + dx / d, z + dz / d, n + 1]);
+    }
   }
+  for (const p of duwers) { p.vx += Math.cos(p.kijk) * 2.5; p.vz += Math.sin(p.kijk) * 2.5; } // klein uitvalletje
+  for (const [q, [x, z, n]] of raak) { q.vx = x / n * snel; q.vz = z / n * snel; q.geraakt = VERDOOFD; }
 }
 
 // Leest alleen a en b; wat erbij komt gaat in da en db.

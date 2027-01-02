@@ -45,6 +45,8 @@ const MAAK = {
   winst: [1.3, (u) => [0, 4, 7, 12, 7, 12].forEach((n, i) => tik(u, { van: i * 0.11, hz: toon(n + 5), val: i === 5 ? 0.3 : 0.12 }))],
   verlies: [0.9, (u) => [7, 3, -2].forEach((n, i) => tik(u, { van: i * 0.18, hz: toon(n), naar: toon(n - 1), val: 0.18 }))],
   boem: [0.9, dreun],
+  // Geraakt, gestruikeld of fout: een korte zakkende toon.
+  fout: [0.25, (u) => tik(u, { hz: toon(2), naar: toon(-5), val: 0.06 })],
   // Ballon in het rood: een kort, zacht piepje.
   rood: [0.09, (u) => tik(u, { hz: toon(24), val: 0.025, tonen: [[1, 1]] })],
   // Bonusrad: een houten tik en per soort uitkomst een eigen deuntje.

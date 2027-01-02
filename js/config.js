@@ -1,7 +1,8 @@
 // Vaste spelwaarden. Eenheden: meters en seconden.
 export const TIK = 1 / 60; // vaste tijdstap van elke minigame
 export const AANTAL_SPELERS = 4; // lege plekken worden computerspelers
-export const PUNTEN = Object.freeze([3, 2, 1, 0]); // per minigame: 1e t/m 4e
+export const SPELLEN_PER_POTJE = 10; // uit alle minigames, elke keer andere
+export const PUNTEN = Object.freeze({ 2: [3, 0], 3: [3, 1, 0], 4: [3, 2, 1, 0] }); // per minigame, per aantal spelers: 1e t/m laatste
 
 // Speelveld: grondvlak y = 0, midden (0, 0), x van -8 tot 8, z van -5 (achter) tot 5 (voor, bij de camera).
 export const VELD = Object.freeze({ breedte: 16, diepte: 10, hoogte: 2.5 });

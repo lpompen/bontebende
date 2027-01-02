@@ -3,10 +3,12 @@
 import { maakFiguur, figuurInfo, ruimOp } from '../figuren.js';
 import { Bouwer, vormen, stukken, strooi, zetThema, maakGrond, maakHorizon, maakPubliek, maakEffecten, spelerRing, stand, glad, klok, toeval } from '../bouw.js';
 
-export const meta = { id: 'ballon', titel: 'Ballonpompen', uitleg: 'Tik op de knop en pomp de grootste ballon! Is de meter rood? Wacht even, want een knal kost lucht.', duurSec: 30 };
+export const meta = { id: 'ballon', titel: 'Ballonpompen', uitleg: 'Pomp de grootste ballon! Meter rood? Stop even, anders knalt hij.', duurSec: 30 };
 
-// Druk 0..1. Tot zes slagen per seconde hou je eindeloos vol; boven ROOD telt een slag minder zwaar, dus er is tijd om te stoppen.
-export const PER_SLAG = 0.12, ZAKT = 0.72, ROOD = 0.7, IN_ROOD = 0.1, STRAF = 15, WACHT = 2;
+// Druk 0..1. Drie slagen per seconde hou je eindeloos vol; vier of meer niet. Wie even stopt (RUST) laat de druk veel
+// sneller zakken (ZAKT_RUST): pompen, even wachten, weer pompen levert het meest op. Boven ROOD telt een slag iets minder
+// zwaar, zodat er ook bij zes per seconde nog anderhalve seconde is om te stoppen.
+export const PER_SLAG = 0.105, IN_ROOD = 0.0975, ZAKT = 0.33, ZAKT_RUST = 0.9, RUST = 0.4, ROOD = 0.6, STRAF = 15, WACHT = 2;
 
 export const start = (spelers) => ({
   t: 0,
@@ -24,7 +26,7 @@ export function stap(staat, invoer, dt) {
       if (staat.t - s.knalT >= WACHT) s.uit = false;
       continue;
     }
-    s.druk = Math.max(0, s.druk - ZAKT * dt);
+    s.druk = Math.max(0, s.druk - (staat.t - s.slagT > RUST ? ZAKT_RUST : ZAKT) * dt);
     if (!druk) continue;
     s.slagT = staat.t;
     s.druk += s.druk >= ROOD ? IN_ROOD : PER_SLAG;
@@ -43,15 +45,20 @@ export function rangorde(staat) {
   return [...groep.values()];
 }
 
-// Tikt in een vast tempo (op de klok, dus ook met vertraging veilig) en houdt in vlak voor het rood.
-export function bot(staat, spelerId, { tempo = 4, fase = 0 } = {}) {
+// Tikt in een vast tempo (op de klok, dus ook met vertraging veilig), houdt vanaf `grens` in tot de druk onder `laag` is.
+// `eigen` is van één computerspeler: daarin onthoudt hij dat hij wacht. gretig = niet inhouden (tot de knal).
+export function bot(staat, spelerId, eigen = {}) {
+  const { tempo = 5, fase = 0, grens = 0.8, laag = 0.3, gretig = false } = eigen;
   const s = staat.spelers.find((p) => p.id === spelerId);
-  return { x: 0, y: 0, actie: !s.uit && s.druk < ROOD - 0.05 && (staat.t * tempo + fase) % 1 < 0.5 };
+  if (s.uit || s.druk <= laag) eigen.wacht = false;
+  else if (s.druk >= grens) eigen.wacht = true;
+  return { x: 0, y: 0, actie: !s.uit && (gretig || !eigen.wacht) && (staat.t * tempo + fase) % 1 < 0.5 };
 }
 
 // ---- beeld: een kermisplein bij zonsondergang, met kramen, lichtjes, een draaimolen en een reuzenrad ----
 const { sin, cos, abs, min, max, floor, PI } = Math;
-const PLEK = (i) => -5.1 + i * 3.4, VZ = 0.3, BZ = -1.75, MZ = 2.05, VAKJES = 12, MOLEN = [7.2, -8.4], RAD = [-9.5, -19];
+// Evenveel podia als spelers, om het midden; met minder spelers staan ze wat ruimer.
+const TUSSEN = { 2: 5.6, 3: 4.4, 4: 3.4 }, PLEK = (i, n) => (i - (n - 1) / 2) * TUSSEN[n], VZ = 0.3, BZ = -1.75, MZ = 2.05, VAKJES = 12, MOLEN = [7.2, -8.4], RAD = [-9.5, -19];
 const GOUD = { kleur: '#ffc24a', kleur2: '#b8741c', metaal: 0.6, ruw: 0.32 }, FEEST = ['#ff4f5e', '#ffc21f', '#1fa6a0', '#8450d8', '#ff7d2a', '#3f86e6'];
 const THEMA = {
   zenit: '#3a3f9e', midden: '#f0806e', kim: '#ffd88c', zon: [-9, 10, 6], zonKleur: '#ffc890', zonKracht: 3, gloed: [-0.55, 0.13, -1], gloedKleur: '#fff0b4',
@@ -149,13 +156,16 @@ export function maakBeeld(THREE, scene) {
   const tros = Array.from({ length: 9 }, (_, i) => [9 + cos(i * 2.4) * 0.26 * Math.sqrt(i), 2.05 + (i % 3) * 0.2, -5.4 + sin(i * 2.4) * 0.26 * Math.sqrt(i)]), los = 7, trosM = strooi(THREE, balG, Array.from({ length: 9 + los }, (_, i) => [0, -9, 0, 1, 0, FEEST[i % 6]])); groep.add(trosM);
 
   // drukmeters: bord voor elk podium, twaalf vakjes van groen naar rood
-  const vak = strooi(THREE, new Bouwer(THREE).voeg(v.blok(0.2, 0.36, 0.09, 0.03, 1), { kleur: '#ffffff', gloei: 0.45, ruw: 0.35 }).geo().rotateX(-0.7), Array.from({ length: 4 * VAKJES }, (_, i) => [PLEK(floor(i / VAKJES)) + (i % VAKJES - 5.5) * 0.225, 0.5, MZ, 1, 0, '#333333']), { schaduw: false });
+  const vak = strooi(THREE, new Bouwer(THREE).voeg(v.blok(0.2, 0.36, 0.09, 0.03, 1), { kleur: '#ffffff', gloei: 0.45, ruw: 0.35 }).geo().rotateX(-0.7), Array.from({ length: 4 * VAKJES }, (_, i) => [PLEK(floor(i / VAKJES), 4) + (i % VAKJES - 5.5) * 0.225, 0.5, MZ, 1, 0, '#333333']), { schaduw: false });
   const fx = maakEffecten(THREE); groep.add(vak, fx.mesh);
   const zetPlek = (m, i, x, y, z, rx = 0, ry = 0, rz = 0) => { hulp.position.set(x, y, z); hulp.rotation.set(rx, ry, rz); hulp.scale.setScalar(1); hulp.updateMatrix(); m.setMatrixAt(i, hulp.matrix); m.instanceMatrix.needsUpdate = true; };
 
   const pijpGeo = new Bouwer(THREE).voeg(v.bol(0.14, 8, 6), { kleur: '#ffd257', gloei: 0.5 }).geo();
-  function nieuwePop(q, i) {
-    const x = PLEK(i), { kleur } = figuurInfo(q.figuur), s = new Bouwer(THREE), houder = new THREE.Group(), figuur = maakFiguur(q.figuur, THREE), ring = spelerRing(THREE, kleur), donker = `#${new THREE.Color(kleur).multiplyScalar(0.55).getHexString()}`;
+  function nieuwePop(q, i, n) {
+    const x = PLEK(i, n);
+    for (let j = 0; j < VAKJES; j++) zetPlek(vak, i * VAKJES + j, x + (j - 5.5) * 0.225, 0.5, MZ);   // meter voor dit podium
+    vak.count = n * VAKJES;
+    const { kleur } = figuurInfo(q.figuur), s = new Bouwer(THREE), houder = new THREE.Group(), figuur = maakFiguur(q.figuur, THREE), ring = spelerRing(THREE, kleur), donker = `#${new THREE.Color(kleur).multiplyScalar(0.55).getHexString()}`;
     // podium in spelerskleur, gouden rand, lampjes
     s.voeg(v.draai([[1.56, 0], [1.56, 0.12], [1.48, 0.2], [1.44, 0.24], [0, 0.24]], 30), { pos: [x, 0, VZ], laag: 'strepen', uv: [9, 1, true], kleur, kleur2: donker, ruw: 0.45 }); s.voeg(v.draai([[1.38, 0.24], [1.36, 0.27], [0, 0.27]], 26), { pos: [x, 0, VZ], laag: 'hout', maat: 1.1, kleur: '#ffe0ae', kleur2: '#c08a50', ruw: 0.6 }); s.voeg(v.ring(1.45, 0.06, 30, 5), { pos: [x, 0.24, VZ], rot: [PI / 2, 0, 0], ...GOUD });
     // pomp: voet, cilinder met glanzende banden, kraag
@@ -181,8 +191,8 @@ export function maakBeeld(THREE, scene) {
     zet(staat) {
       const t = klok.tijd.value, voorbij = staat.t > 0 && klaar(staat), beste = max(...staat.spelers.map((q) => q.score));
       staat.spelers.forEach((q, i) => {
-        if (!poppen.has(q.id)) poppen.set(q.id, nieuwePop(q, i));
-        const p = poppen.get(q.id), rood = !q.uit && !voorbij && q.druk >= ROOD, erg = q.uit ? 0 : glad(0.45, 1, q.druk), groot = 0.42 + min(q.score, 210) * 0.0044;
+        if (!poppen.has(q.id)) poppen.set(q.id, nieuwePop(q, i, staat.spelers.length));
+        const p = poppen.get(q.id), rood = !q.uit && !voorbij && q.druk >= ROOD, erg = q.uit ? 0 : glad(0.35, 1, q.druk), groot = 0.42 + min(q.score, 210) * 0.0044;
         if (q.slagT > p.slagT) { p.slagT = q.slagT; p.slag = t; }
         if (q.uit && !p.uit) {          // knal
           const y = 0.55 + p.r * 1.2; p.r = 0.06;
@@ -204,12 +214,12 @@ export function maakBeeld(THREE, scene) {
         stand(p.figuur, voorbij ? (q.score === beste ? 'juich' : 'baal') : q.uit ? (na < 0.35 ? 'val' : 'baal') : sinds < 0.3 ? 'duw' : '');
         // meter: groen, oranje, rood; tijdens het wachten vult hij blauw met de nieuwe ballon
         for (let j = 0; j < VAKJES; j++) {
-          const f = (j + 0.5) / VAKJES, aan = f < (q.uit ? na : q.druk), zone = q.uit ? '#58c8ff' : f > ROOD ? '#ff0a06' : f > 0.5 ? '#ff9a08' : '#2cc844';
+          const f = (j + 0.5) / VAKJES, aan = f < (q.uit ? na : q.druk), zone = q.uit ? '#58c8ff' : f > ROOD ? '#ff0a06' : f > 0.35 ? '#ff9a08' : '#2cc844';
           vak.setColorAt(i * VAKJES + j, kl.set(zone).multiplyScalar(aan ? (f > ROOD && !q.uit ? 0.85 + 0.25 * sin(t * 18) : 1) : 0.1));
         }
       });
       vak.instanceColor.needsUpdate = true;
-      if (voorbij && !gejuicht) { gejuicht = true; staat.spelers.forEach((q, i) => { if (q.score === beste) fx.confetti(PLEK(i) - 0.5, 1.5, VZ + 0.3); }); }
+      if (voorbij && !gejuicht) { gejuicht = true; staat.spelers.forEach((q, i) => { if (q.score === beste) fx.confetti(poppen.get(q.id).x - 0.5, 1.5, VZ + 0.3); }); }
 
       // omgeving op de gedeelde klok: molen, rad, tros en losse ballonnen, popcorn
       molen.rotation.y = t * 0.55; rad.rotation.z = -t * 0.16;

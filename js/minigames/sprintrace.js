@@ -1,4 +1,4 @@
-// Hekjessprint: rennen, springen en glijden over vier banen met dezelfde hindernissen; het beeld schuift mee met de koploper.
+// Hekjessprint: rennen, springen en glijden, een baan per speler met dezelfde hindernissen; het beeld schuift mee met de koploper.
 import { Bouwer, glad, klok, maakEffecten, maakGrond, maakHorizon, spelerRing, stand, strooi, stukken, toeval, vormen, zetThema } from '../bouw.js';
 import { maakFiguur, figuurInfo, ruimOp } from '../figuren.js';
 
@@ -58,8 +58,8 @@ export function stap(staat, invoer, dt) {
   return staat;
 }
 
-// Bij drie binnen staat ook de vierde plaats vast.
-export const klaar = (staat) => staat.t >= meta.duurSec || staat.spelers.filter((s) => s.finish).length >= 3;
+// Is op één na iedereen binnen, dan staat ook de laatste plaats vast.
+export const klaar = (staat) => staat.t >= meta.duurSec || staat.spelers.filter((s) => s.finish).length >= staat.spelers.length - 1;
 
 export function rangorde(staat) {
   const sleutel = (s) => (s.finish ? 1e6 - s.finish : s.p);
@@ -78,7 +78,7 @@ export function bot(staat, spelerId) {
 
 // ---------------------------------------------------------------- beeld: een vol atletiekstadion in de middagzon
 // De banen liggen wat naar achteren: vooraan links en rechts zitten het stuurvlak en de knop.
-const BREED = 1.9, BANEN = [-3.9, -2, -0.1, 1.8], ACHTER = -4.85, VOORAAN = 2.75, LUS = 24, VAKKEN = 3, VOOR = -1.8, MAX = 24, BORD = 4.6;
+const BREED = 1.9, MIDDEN = -1.05, LUS = 24, VAKKEN = 3, VOOR = -1.8, MAX = 24, BORD = 4.6;
 // Plek in beeld van wie `achter` meter achter de koploper ligt: dichtbij op schaal, verder weg ingedikt, altijd zichtbaar.
 const plekAchter = (achter) => VOOR - (achter < 2 ? achter : 2 + 1.6 * (1 - exp((2 - achter) / 5)));
 const { sin, cos, PI, max, min, abs, exp, floor } = Math;
@@ -90,13 +90,14 @@ const THEMA = {
 const DOE = { laag: ['#f0483e', 1], hoog: ['#ff9d1c', 3], dubbel: ['#ff9d1c', 3], water: ['#ff9d1c', 3], poort: ['#8a4fe0', 2] };
 
 // Eén vak van het stadion (24 m, naadloos): gras, band, reclameborden, tribune, dak, lichtmast, scorebord en zandbak.
-function bouwVak(THREE, b, l) {
+function bouwVak(THREE, b, l, [achter, vooraan, banen]) {
   const v = vormen(THREE), s = stukken(THREE), doos = (w, h, d) => new THREE.BoxGeometry(w, h, d), halve = LUS / 2;
+  const voorDiep = 8.15 - vooraan, achterDiep = achter + 6.75;   // het gras sluit aan op de buitenste banen
   for (let i = 0; i < 6; i++) {          // gemaaide banen in het gras
     const o = { laag: 'gras', maat: 1.5, kleur: i % 2 ? '#4f9f38' : '#6ab845', kleur2: i % 2 ? '#74bb49' : '#93d45c', ruw: 0.95 };
-    b.voeg(doos(4, 0.1, 5.4), { pos: [-10 + i * 4, -0.05, 5.5], ...o }); b.voeg(doos(4, 0.1, 1.9), { pos: [-10 + i * 4, -0.05, -5.58], ...o });
+    b.voeg(doos(4, 0.1, voorDiep), { pos: [-10 + i * 4, -0.05, 8.2 - voorDiep / 2], ...o }); b.voeg(doos(4, 0.1, achterDiep), { pos: [-10 + i * 4, -0.05, -6.53 + achterDiep / 2], ...o });
   }
-  for (let i = 0; i < LUS; i++) for (const z of [ACHTER - 0.15, VOORAAN + 0.15]) b.voeg(doos(0.97, 0.16, 0.2), { pos: [i + 0.5 - halve, 0.02, z], laag: 'ruis', maat: 0.9, kleur: i % 2 ? '#fff3e0' : '#2579cf', kleur2: i % 2 ? '#dccfb8' : '#1b5a9f', ruw: 0.6 });
+  for (let i = 0; i < LUS; i++) for (const z of [achter - 0.15, vooraan + 0.15]) b.voeg(doos(0.97, 0.16, 0.2), { pos: [i + 0.5 - halve, 0.02, z], laag: 'ruis', maat: 0.9, kleur: i % 2 ? '#fff3e0' : '#2579cf', kleur2: i % 2 ? '#dccfb8' : '#1b5a9f', ruw: 0.6 });
   // reclameborden met eigen tekens: ster, bol, bliksem, golf
   const vlak = ['#ffc21f', '#f4513f', '#16a39a', '#6a48d6', '#ff7f22', '#2673dd', '#ec4c8c'];
   for (let i = 0; i < 6; i++) {
@@ -142,7 +143,7 @@ function bouwVak(THREE, b, l) {
   // scorebord; de balken erop bewegen mee met de stand
   for (const x of [BORD - 0.3, BORD + 2.7]) b.voeg(v.staaf(0.1, 0.08, 1.5, 7), { pos: [x, 0.75, -6.5], kleur: '#c4ccd9', metaal: 0.6, ruw: 0.35 });
   b.voeg(v.blok(4, 1.72, 0.24, 0.1, 1), { pos: [BORD + 1.2, 1.95, -6.5], kleur: '#ffc02a', metaal: 0.45, ruw: 0.35 }); b.voeg(doos(3.76, 1.48, 0.1), { pos: [BORD + 1.2, 1.95, -6.41], laag: 'metaal', maat: 2, kleur: '#1c2547', kleur2: '#121935', ruw: 0.6 });
-  for (let i = 0; i < 4; i++) b.voeg(doos(2.9, 0.05, 0.02), { pos: [BORD + 1.45, 2.4 - i * 0.34, -6.355], kleur: '#3a4878', ruw: 0.6 });
+  for (let i = 0; i < banen; i++) b.voeg(doos(2.9, 0.05, 0.02), { pos: [BORD + 1.45, 2.4 - i * 0.34, -6.355], kleur: '#3a4878', ruw: 0.6 });
   for (let i = 0; i < 9; i++) b.voeg(v.bol(0.07, 5, 3), { pos: [BORD - 0.6 + i * 0.45, 2.86, -6.42], kleur: '#fff0b0', gloei: 1.3 });
   // middenterrein vooraan: zandbak met hark, kegels, bank met bidons, ballen, hekjesstapel, bloemenrand
   b.voeg(doos(6, 0.12, 1.3), { pos: [-7.6, 0.03, 4.28], laag: 'hout', maat: 1.4, kleur: '#fff3dc', kleur2: '#d9bf92', ruw: 0.8 });
@@ -157,7 +158,7 @@ function bouwVak(THREE, b, l) {
   for (let i = 0; i < 3; i++) b.voeg(doos(1.5, 0.07, 0.09), { pos: [9.2, 0.1 + i * 0.13, 5.5 + i * 0.05], rot: [0, 0.12 * (i - 1), 0], kleur: ['#f0483e', '#fff6e8', '#ff9d1c'][i], ruw: 0.5 });
   for (const [x, z, q, kl] of [[1.1, 5.6, 0.7, '#ff6f91'], [-11.9, 6.2, 0.65, '#ffd23f'], [7.9, 6.1, 0.6, '#ffd23f']]) s.struik(b, [x, 0, z], q, floor(x + 20), { bloem: kl });
   for (let i = 0; i < 4; i++) { const x = -9 + i * 6; b.voeg(doos(4.6, 0.5, 0.6), { pos: [x, 0.2, 7.1], laag: 'mos', maat: 0.5, kleur: '#2f7a3a', kleur2: '#79bb4a', ruw: 0.95 }); b.voeg(doos(0.9, 0.34, 0.5), { pos: [x + 3, 0.12, 7.1], laag: 'hout', kleur: ['#2673dd', '#f4513f', '#ffc21f', '#16a39a'][i], kleur2: '#fff3e0' }); }   // haag met bloembakken (tablet)
-  for (let i = 0; i < 40; i++) b.voeg(v.kegel(0.07, 0.13, 4), { pos: [-11.8 + i * 0.6 + sin(i * 9) * 0.15, 0.12, VOORAAN + 0.42 + (i % 3) * 0.08], rot: [PI, 0, 0], kleur: ['#ff5d86', '#ffd23f', '#fefaf2', '#9a6bef'][i % 4], gloei: 0.12, wind: 0.02 });
+  for (let i = 0; i < 40; i++) b.voeg(v.kegel(0.07, 0.13, 4), { pos: [-11.8 + i * 0.6 + sin(i * 9) * 0.15, 0.12, vooraan + 0.42 + (i % 3) * 0.08], rot: [PI, 0, 0], kleur: ['#ff5d86', '#ffd23f', '#fefaf2', '#9a6bef'][i % 4], gloei: 0.12, wind: 0.02 });
 }
 
 // Simpele toeschouwer: veel stuks, dus weinig driehoeken. Wit wordt de kleur van de plek.
@@ -209,28 +210,41 @@ function bouwWagen(THREE) {
   return b.mesh();
 }
 
+// Het stadion wordt pas bij de eerste zet gebouwd: dan is bekend hoeveel banen er nodig zijn. Het thema staat er meteen.
 export function maakBeeld(THREE, scene) {
-  const thema = zetThema(THREE, scene, THEMA), groep = new THREE.Group(), v = vormen(THREE), s = stukken(THREE), hulp = new THREE.Object3D(), kl = new THREE.Color(), poppen = new Map();
+  const thema = zetThema(THREE, scene, THEMA);
+  let binnen = null;
+  return {
+    zet(staat) { (binnen ??= bouwBeeld(THREE, scene, staat.spelers.length)).zet(staat); },
+    weg() { thema.weg(); binnen?.weg(); },
+  };
+}
+
+function bouwBeeld(THREE, scene, aantal) {
+  // evenveel banen als spelers, samen in het midden van het beeld
+  const BANEN = Array.from({ length: aantal }, (_, i) => MIDDEN + (i - (aantal - 1) / 2) * BREED);
+  const ACHTER = MIDDEN - aantal * BREED / 2, VOORAAN = MIDDEN + aantal * BREED / 2;
+  const groep = new THREE.Group(), v = vormen(THREE), s = stukken(THREE), hulp = new THREE.Object3D(), kl = new THREE.Color(), poppen = new Map();
   scene.add(groep);
   groep.add(maakGrond(THREE, { y: -0.14, kleur: '#58a640', kleur2: '#86c553', vlak: 16, heuvel: 1.5 }), maakHorizon(THREE, 'stad', { kleur: '#8ea3c8', kleur2: '#e9f3ff', straal: 95, hoogte: 17 }), maakHorizon(THREE, 'heuvels', { straal: 120, hoogte: 11, kleur: '#7fb59a', kleur2: '#a5cfae', zaad: 3 }));
 
-  // baan: vier stroken die elk met hun eigen loper meeschuiven, met streepjes om de vier meter
+  // baan: stroken die elk met hun eigen loper meeschuiven, met streepjes om de vier meter
   const strook = new Bouwer(THREE).voeg(new THREE.PlaneGeometry(88, BREED, 22, 1).rotateX(-PI / 2), { laag: 'ruis', maat: 2, relief: 0.35, kleur: '#ffffff', kleur2: '#eadfd8', ruw: 0.9 });
   for (let x = -44; x < 44; x += 4) for (const k of [-1, 1]) strook.voeg(new THREE.PlaneGeometry(0.1, 0.34).rotateX(-PI / 2), { pos: [x, 0.012, k * 0.74], kleur: '#fefaf2', ruw: 0.7 });
   const stroken = strooi(THREE, strook.geo(), BANEN.map((z, i) => [0, 0, z, 1, 0, i % 2 ? '#f08f63' : '#e67f55']), { schaduw: false });
-  const lijnen = new Bouwer(THREE); for (const z of [0, 1, 2, 3, 4].map((i) => ACHTER + i * BREED)) lijnen.voeg(new THREE.PlaneGeometry(88, 0.1).rotateX(-PI / 2), { pos: [0, 0.014, z], kleur: '#fefaf2', ruw: 0.7 });
+  const lijnen = new Bouwer(THREE); for (const z of [...BANEN.map((z) => z - BREED / 2), VOORAAN]) lijnen.voeg(new THREE.PlaneGeometry(88, 0.1).rotateX(-PI / 2), { pos: [0, 0.014, z], kleur: '#fefaf2', ruw: 0.7 });
   lijnen.voeg(new THREE.BoxGeometry(88, 0.05, 0.08), { pos: [0, 0.03, -5.42], kleur: '#9aa5b8', metaal: 0.7, ruw: 0.35 });
   groep.add(stroken, lijnen.mesh({ schaduw: false }));
 
   // stadion in drie gelijke vakken die om de beurt achteraan aansluiten
   const vb = new Bouwer(THREE), vl = new Bouwer(THREE), fan = bouwFan(THREE), r = toeval(5), vakken = [], balkGeo = new Bouwer(THREE).voeg(new THREE.BoxGeometry(1, 0.22, 0.06), { pos: [0.5, 0, 0], kleur: '#ffffff', gloei: 0.5 }).voeg(v.bol(0.12, 8, 5), { pos: [-0.01, 0, 0.02], kleur: '#ffffff', gloei: 0.5 }).geo();
-  bouwVak(THREE, vb, vl); const vbG = vb.mesh(), vlG = vl.mesh({ dubbel: true }), kleuren = ['#ff7d5c', '#ffd23f', '#4ec9c0', '#9a7bea', '#ff8fb8', '#8fd15a', '#5aa9f0'];
+  bouwVak(THREE, vb, vl, [ACHTER, VOORAAN, aantal]); const vbG = vb.mesh(), vlG = vl.mesh({ dubbel: true }), kleuren = ['#ff7d5c', '#ffd23f', '#4ec9c0', '#9a7bea', '#ff8fb8', '#8fd15a', '#5aa9f0'];
   for (let k = 0; k < VAKKEN; k++) {
     const vak = new THREE.Group(), fans = [];
     for (let q = 0; q < 5; q++) for (let i = 0; i < 3; i++) for (let j = 0; j < 9; j++) if (r() < [0.75, 0.7, 0.6, 0.15, 0.15][q]) fans.push([-10.95 + i * 8 + j * 0.74 + (r() - 0.5) * 0.2, 0.72 + q * 0.42, -7.5 - q * 0.85, 0.95 + r() * 0.35, (r() - 0.5) * 0.4, kleuren[floor(r() * 7)]]);
     for (const x of [-2.6, 2.4, 3.1, 3.8, 10.2, 11.1]) fans.push([x + r() * 0.2, 0, 4.5 + r() * 0.4, 1.05 + r() * 0.3, PI + (r() - 0.5) * 0.6, kleuren[floor(r() * 7)]]);   // op het gras, rug naar ons toe
     vak.add(k ? vbG.clone() : vbG, k ? vlG.clone() : vlG, strooi(THREE, fan, fans));
-    const balken = strooi(THREE, balkGeo, [0, 1, 2, 3].map((i) => [BORD, 2.45 - i * 0.34, -6.33, 1, 0, '#cccccc']), { schaduw: false }); vak.add(balken); vak.userData.balken = balken;
+    const balken = strooi(THREE, balkGeo, BANEN.map((_, i) => [BORD, 2.45 - i * 0.34, -6.33, 1, 0, '#cccccc']), { schaduw: false }); vak.add(balken); vak.userData.balken = balken;
     vakken.push(vak); groep.add(vak);
   }
 
@@ -319,6 +333,6 @@ export function maakBeeld(THREE, scene) {
       for (let i = 0; i < 5; i++) { const x = ((t * 2.6 + i * 1.1) % 60) - 30; zetPlek(duiven, i, x, 3.2 + sin(t * 0.9 + i) * 0.25 + (i % 2) * 0.5, -5.6 - abs(i - 2) * 0.7, 0, PI / 2, 0); }
       if (t > flits) { flits = t + 0.18 + Math.random() * 0.3; const q = floor(Math.random() * 5); fx.spuit('vonk', Math.random() * 24 - 12, 1.25 + q * 0.42, -7.3 - q * 0.85, { n: 1, kleur: '#ffffff', snel: 0, omhoog: 0, val: 0, duur: 0.22, maat: 1.1, spreid: 0 }); }
     },
-    weg() { thema.weg(); ruimOp(groep); poppen.clear(); },
+    weg() { ruimOp(groep); poppen.clear(); },
   };
 }

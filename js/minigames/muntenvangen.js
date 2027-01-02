@@ -2,23 +2,24 @@
 import { Bouwer, klem, klok, maakEffecten, maakGrond, maakHorizon, maakPubliek, mix, ruis, spelerRing, stand, strooi, stukken, toeval, vormen, zetThema } from '../bouw.js';
 import { maakFiguur, figuurInfo, ruimOp } from '../figuren.js';
 
-export const meta = Object.freeze({ id: 'muntenvangen', titel: 'Muntenregen', uitleg: 'Vang de vallende munten, een rode steen telt voor drie.', duurSec: 40 });
+export const meta = Object.freeze({ id: 'muntenvangen', titel: 'Muntenregen', uitleg: 'Vang de vallende munten. Een rode edelsteen is drie punten waard.', duurSec: 40 });
 
 // VAL: meters per seconde; een munt is zo HOOG / VAL = 3,6 s onderweg. OM: seconden tussen twee munten.
 // HOOG is net onder de balk bovenin, dus elke munt is van begin tot eind te zien.
+// OM geldt voor vier spelers; met minder vallen er evenredig minder, zodat het per speler even druk is.
 const SNEL = 5, VAL = 1.05, HOOG = 3.8, VANG = 0.8, OM = 0.5, MAX = 14;
 const binnen = (v, m) => Math.max(-m, Math.min(m, v));
 
 export const start = (spelers) => ({
   t: 0, tekst: 'Vang ze!', volgende: 0.3, teller: 0, munten: [],
-  spelers: spelers.map((s, i) => ({ ...s, x: -4.5 + i * 3, z: 1, kijk: 0, duik: 0, wacht: 0, vast: false, score: 0 })),
+  spelers: spelers.map((s, i) => ({ ...s, x: (i - (spelers.length - 1) / 2) * 3, z: 1, kijk: 0, duik: 0, wacht: 0, vast: false, score: 0 })),
 });
 
 export function stap(staat, invoer, dt) {
   staat.t += dt;
   staat.tekst = staat.t < 1.5 ? 'Vang ze!' : '';
   if (staat.t >= staat.volgende) {
-    staat.volgende += OM;
+    staat.volgende += OM * 4 / staat.spelers.length;
     staat.teller += 1;
     staat.munten.push({ n: staat.teller, x: Math.random() * 13 - 6.5, z: Math.random() * 6.3 - 2.9, y: HOOG, w: Math.random() < 0.12 ? 3 : 1 });
   }
@@ -33,7 +34,7 @@ export function stap(staat, invoer, dt) {
   }
   // alle duwtjes eerst uitrekenen en dan pas verplaatsen: anders wint de laatste in de rij elke botsing
   const duw = staat.spelers.map(() => [0, 0]);
-  for (let a = 0; a < 4; a++) for (let b = a + 1; b < 4; b++) {
+  for (let a = 0; a < duw.length; a++) for (let b = a + 1; b < duw.length; b++) {
     const p = staat.spelers[a], q = staat.spelers[b], dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
     if (d >= 1) continue;
     const nx = d ? dx / d : 1, nz = d ? dz / d : 0, over = (1 - d) / 2;

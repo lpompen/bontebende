@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Bonte Bende</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="description" content="Feestspel voor het gezin: kies een figuur en speel tien minigames tegen elkaar.">
+<meta name="description" content="Feestspel voor het gezin: kies een figuur en speel minigames tegen elkaar.">
 <meta name="theme-color" content="#2b1b4d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -23,6 +23,7 @@
     <b id="tijd" aria-label="Tijd over"></b>
     <div id="roep" role="status"></div>
   </div>
+  <div id="flits" aria-hidden="true"></div>
   <div id="jij" aria-hidden="true" hidden><svg viewBox="0 0 48 56"><path d="M10 2H38Q46 2 46 10V27Q46 35 38 35H35L24 53 13 35H10Q2 35 2 27V10Q2 2 10 2Z"/><text x="24" y="26">jij</text></svg></div>
   <div id="stuur" aria-label="Stuurvlak" hidden><div id="basis"><div id="knopje"></div></div></div>
   <button id="actie" type="button" hidden><span id="actie-tekst"></span></button>
@@ -30,7 +31,7 @@
   <section data-scherm="start" class="scherm rechts" hidden>
     <div class="paneel">
       <h1>Bonte Bende</h1>
-      <p>Tien minigames, een winnaar</p>
+      <p>Minigames achter elkaar, een winnaar</p>
       <button type="button" class="knop hoofd" data-doe="spelen">Spelen</button>
       <button type="button" class="knop" id="geluid" data-doe="geluid"></button>
       <small id="versie"></small>
@@ -72,9 +73,33 @@
   <section data-scherm="lobby" class="scherm onder" hidden>
     <div class="paneel breed">
       <h2 id="lobby-kop"></h2>
-      <ul id="lobby-spelers" class="plekken"></ul>
-      <div id="lobby-figuren" class="figuren rijtje"></div>
-      <div class="rij">
+      <div id="lobby-wie" class="blok">
+        <ul id="lobby-spelers" class="plekken"></ul>
+        <div id="lobby-figuren" class="figuren rijtje"></div>
+      </div>
+      <div id="lobby-kies" class="blok" hidden>
+        <div id="lobby-lijst" class="spellen"></div>
+        <div class="rij">
+          <span id="lobby-n" class="rij aantal" role="group" aria-label="Verrassing: hoeveel spellen">
+            <b>Of een verrassing:</b>
+            <button type="button" class="knop smal" data-n="5">5</button>
+            <button type="button" class="knop smal" data-n="10">10</button>
+            <button type="button" class="knop smal" data-n="15">15</button>
+            <button type="button" class="knop smal" data-n="99">Alle</button>
+          </span>
+          <button type="button" class="knop hoofd" data-doe="spellenKlaar">Klaar</button>
+        </div>
+      </div>
+      <div id="lobby-keuzes" class="rij">
+        <span id="lobby-aantal" class="rij aantal" role="group" aria-label="Aantal spelers">
+          <b>Spelers</b>
+          <button type="button" class="knop smal" data-aantal="2">2</button>
+          <button type="button" class="knop smal" data-aantal="3">3</button>
+          <button type="button" class="knop smal" data-aantal="4">4</button>
+        </span>
+        <button type="button" class="knop" id="lobby-spellen" data-doe="spellen"></button>
+      </div>
+      <div id="lobby-knoppen" class="rij">
         <button type="button" class="knop" data-doe="stop">Terug</button>
         <button type="button" class="knop hoofd" id="lobby-start" data-doe="start">Start</button>
         <p id="lobby-wacht">De gastheer start het spel</p>
@@ -135,7 +160,6 @@
   <div id="melding" role="alert"></div>
 </main>
 
-<div id="draai"><p>Draai je toestel</p></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

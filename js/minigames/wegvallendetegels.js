@@ -1,52 +1,55 @@
-// Wiebelvloer: waar je stapt gaat de tegel wiebelen en valt even later weg. Blijf als laatste staan.
+// Wiebelvloer: een vlot slijt zolang je erop staat en stort dan in. Blijf als laatste droog.
 import { Bouwer, glad, klok, maakEffecten, maakHorizon, maakPubliek, maakWater, ruis, spelerRing, stand, strooi, stukken, toeval, vormen, zetThema } from '../bouw.js';
 import { maakFiguur, figuurInfo, ruimOp } from '../figuren.js';
 
-export const meta = { id: 'wegvallendetegels', titel: 'Wiebelvloer', uitleg: 'Blijf lopen en val niet door de wiebelende tegels!', duurSec: 45 };
+export const meta = { id: 'wegvallendetegels', titel: 'Wiebelvloer', uitleg: 'Een vlot slijt zolang je erop staat. Blijf lopen en val niet in het water.', duurSec: 45 };
 
-export const KOL = 8, RIJ = 5, MAAT = 1.8;
-export const GENADE = 5, RUSTIG = 5, WIEBEL = 1.2, LAATSTE = 30; // vanaf LAATSTE seconden komt een gevallen tegel niet meer terug
-// Zo lang wiebelt een tegel voor hij valt: eerst RUSTIG, daarna elke seconde iets korter tot WIEBEL. De eerste valt dus na 10 s.
-export const waarschuwing = (t) => Math.max(WIEBEL, RUSTIG - (t - GENADE) * 0.17);
-const SNEL = 4.5, NOOIT = -999, X = (KOL * MAAT) / 2, Z = (RIJ * MAAT) / 2;
+// Vlotten per aantal spelers [breed, diep]: minder spelers = kleinere vloer, zodat een ronde even lang blijft duren.
+export const VELDEN = { 2: [5, 5], 3: [7, 5], 4: [8, 5] };
+export const MAAT = 1.8;
+export const GENADE = 1, VERZWAKT = 0.25, BIJNA = 0.55;
+// Zoveel seconden staan houdt een vlot het; gaandeweg de ronde steeds korter, zodat de ronde vanzelf eindigt.
+export const houvast = (t) => Math.max(2.4, 4.5 - (t - GENADE) * 0.08);
+const SNEL = 4.5;
+const veld = (n) => { const [kol, rij] = VELDEN[n]; return { kol, rij, X: (kol * MAAT) / 2, Z: (rij * MAAT) / 2 }; };
 
 const klem = (v, a, b) => Math.min(b, Math.max(a, v));
-export const tegelOnder = (x, z) => klem(Math.floor((z + Z) / MAAT), 0, RIJ - 1) * KOL + klem(Math.floor((x + X) / MAAT), 0, KOL - 1);
-export const midden = (i) => ({ x: -X + MAAT * ((i % KOL) + 0.5), z: -Z + MAAT * (Math.floor(i / KOL) + 0.5) });
-const rond = (v) => Math.round(v * 100) / 100;
+export const tegelOnder = (x, z, n = 4) => { const { kol, rij, X, Z } = veld(n); return klem(Math.floor((z + Z) / MAAT), 0, rij - 1) * kol + klem(Math.floor((x + X) / MAAT), 0, kol - 1); };
+export const midden = (i, n = 4) => { const { kol, X, Z } = veld(n); return { x: -X + MAAT * ((i % kol) + 0.5), z: -Z + MAAT * (Math.floor(i / kol) + 0.5) }; };
 
-// tegels[i]: 0 = vast; > 0 = wiebelt en valt op dat tijdstip; < 0 = weg, komt terug op tijdstip -waarde.
-export const start = (spelers) => ({
-  t: 0,
-  tekst: 'Blijf in beweging!',
-  los: GENADE,
-  tegels: new Array(KOL * RIJ).fill(0),
-  spelers: spelers.map((s, i) => ({ ...s, ...midden([9, 14, 25, 30][i]), score: 0, uit: false, uitT: 0 })),
-});
+// Startvlotten, gespiegeld: twee tegenover elkaar, drie in een driehoek, vier in de hoeken.
+function startTegels(n) {
+  const { kol, rij } = veld(n), op = (k, r) => r * kol + k, links = 1, rechts = kol - 2;
+  if (n === 2) return [op(links, Math.floor(rij / 2)), op(rechts, Math.floor(rij / 2))];
+  if (n === 3) return [op(links, 1), op(rechts, 1), op(Math.floor(kol / 2), rij - 2)];
+  return [op(links, 1), op(rechts, 1), op(links, rij - 2), op(rechts, rij - 2)];
+}
+
+// tegels[i] = slijtage: 0 = nieuw, vanaf VERZWAKT gebarsten, vanaf BIJNA rood, 1 = ingestort (komt niet terug).
+export const start = (spelers) => {
+  const n = spelers.length, { kol, rij } = veld(n), plek = startTegels(n);
+  return {
+    t: 0,
+    tekst: 'Blijf in beweging!',
+    tegels: new Array(kol * rij).fill(0),
+    spelers: spelers.map((s, i) => ({ ...s, ...midden(plek[i], n), score: 0, uit: false, uitT: 0 })),
+  };
+};
 
 export function stap(staat, invoer, dt) {
-  const t = (staat.t += dt), g = staat.tegels;
-  if (t > 2.5) staat.tekst = t > LAATSTE && t < LAATSTE + 2.5 ? 'De vloer verdwijnt!' : '';
-  g.forEach((v, i) => {
-    if (v > 0 && t >= v) g[i] = t >= LAATSTE ? NOOIT : -rond(t + 1 + t * 0.04);
-    else if (v < 0 && v !== NOOIT && t >= -v) g[i] = 0;
-  });
-  // Ook vanzelf vallen er tegels, steeds sneller.
-  if (t >= staat.los) {
-    staat.los = rond(t + Math.max(0.25, 2 - t * 0.04));
-    const vast = g.flatMap((v, i) => (v === 0 ? [i] : []));
-    if (vast.length) g[vast[Math.floor(Math.random() * vast.length)]] = rond(t + waarschuwing(t));
-  }
+  const t = (staat.t += dt), g = staat.tegels, staan = [], n = staat.spelers.length, { X, Z } = veld(n);
+  if (t > 2.5) staat.tekst = '';
   for (const s of staat.spelers) {
     if (s.uit) continue;
-    const { x, y } = invoer[s.id], n = Math.max(1, Math.hypot(x, y));
-    s.x = klem(s.x + (x / n) * SNEL * dt, -X + 0.01, X - 0.01);
-    s.z = klem(s.z - (y / n) * SNEL * dt, -Z + 0.01, Z - 0.01);
-    const i = tegelOnder(s.x, s.z);
-    if (g[i] < 0) { s.uit = true; s.uitT = t; }
-    else if (g[i] === 0 && t >= GENADE) g[i] = rond(t + waarschuwing(t));
+    const { x, y } = invoer[s.id], lang = Math.max(1, Math.hypot(x, y));
+    s.x = klem(s.x + (x / lang) * SNEL * dt, -X + 0.01, X - 0.01);
+    s.z = klem(s.z - (y / lang) * SNEL * dt, -Z + 0.01, Z - 0.01);
     s.score = Math.floor(t);
+    staan.push([s, tegelOnder(s.x, s.z, n)]);
   }
+  // Eerst iedereen laten slijten, dan pas kijken wie valt: de volgorde van de spelers doet er niet toe.
+  if (t >= GENADE) for (const [, i] of staan) g[i] = Math.min(1, g[i] + dt / houvast(t));
+  for (const [s, i] of staan) if (g[i] >= 1) { s.uit = true; s.uitT = t; }
   return staat;
 }
 
@@ -60,25 +63,26 @@ export function rangorde(staat) {
   return [...groep.values()];
 }
 
+const buren = (i, { kol, rij }) => [i % kol ? i - 1 : -1, i % kol < kol - 1 ? i + 1 : -1, i - kol, i + kol].filter((k) => k >= 0 && k < kol * rij);
+
+// Blijft even op een heel vlot staan; daarna naar het beste vlot in de buurt, altijd van buur naar buur (nooit door een gat).
 export function bot(staat, spelerId) {
-  const n = staat.spelers.findIndex((s) => s.id === spelerId), s = staat.spelers[n], g = staat.tegels;
-  if (s.uit || staat.t < GENADE - 0.3) return { x: 0, y: 0, actie: false };
-  const hier = tegelOnder(s.x, s.z);
-  let doel = hier;
-  if (!(g[hier] > staat.t + 1)) { // ruim op tijd weg
-    let beste = Infinity;
-    g.forEach((v, i) => {
-      const m = midden(i), d = Math.hypot(m.x - s.x, m.z - s.z), bijAankomst = staat.t + d / SNEL + 0.3;
-      if (i === hier || v < 0 || (v > 0 && v < bijAankomst + 0.3)) return;
-      const buren = [i % KOL ? i - 1 : -1, i % KOL < KOL - 1 ? i + 1 : -1, i - KOL, i + KOL].filter((k) => g[k] === 0).length;
-      // onderweg geen gat, ook geen tegel die valt voor je er bent
-      const gat = [0.2, 0.35, 0.5, 0.65, 0.8].some((u) => { const w = g[tegelOnder(s.x + (m.x - s.x) * u, s.z + (m.z - s.z) * u)]; return w < 0 || (w > 0 && w < staat.t + d / SNEL * u + 0.15); });
-      const w = d - buren * 0.35 + (v > 0 ? 1.5 : 0) + (gat ? 20 : 0) + ((i * 7 + n * 3) % 5) * 0.08;
-      if (w < beste) { beste = w; doel = i; }
-    });
+  const s = staat.spelers.find((p) => p.id === spelerId), g = staat.tegels, stil = { x: 0, y: 0, actie: false };
+  if (s.uit) return stil;
+  const n = staat.spelers.length, maat = veld(n);
+  const hier = tegelOnder(s.x, s.z, n), anderen = staat.spelers.filter((p) => p !== s && !p.uit).map((p) => tegelOnder(p.x, p.z, n));
+  if (g[hier] < VERZWAKT && !anderen.includes(hier)) return stil;
+  const pad = new Map([[hier, { stappen: 0, eerst: hier }]]);
+  let doel = hier, beste = Infinity;
+  for (const [i, p] of pad) { // een Map groeit mee tijdens het doorlopen: breedte eerst
+    const m = midden(i, n), om = buren(i, maat);
+    // slijtage telt het zwaarst; een vlot met veel hele buren houdt een uitweg open
+    const w = g[i] * 6 + Math.hypot(m.x - s.x, m.z - s.z) * 0.5 - om.filter((k) => g[k] < BIJNA).length * 0.3 + (anderen.includes(i) ? 2 : 0);
+    if (i !== hier && w < beste) { beste = w; doel = i; }
+    for (const k of om) if (g[k] < 0.9 && !pad.has(k)) pad.set(k, { stappen: p.stappen + 1, eerst: p.stappen ? p.eerst : k });
   }
-  const m = midden(doel), dx = m.x - s.x, dz = m.z - s.z, d = Math.hypot(dx, dz);
-  return d < 0.1 ? { x: 0, y: 0, actie: false } : { x: dx / d, y: -dz / d, actie: false };
+  const m = midden(pad.get(doel).eerst, n), dx = m.x - s.x, dz = m.z - s.z, d = Math.hypot(dx, dz);
+  return d < 0.1 ? stil : { x: dx / d, y: -dz / d, actie: false };
 }
 
 // ---------------------------------------------------------------- beeld: vlotjes van planken in een mistig moeras
@@ -89,10 +93,10 @@ const THEMA = {
 };
 // Modderbanken: [x, z, straal, hoogte boven het water]
 const BANKEN = [[-7.6, -9.6, 3.1, 0.75], [7.4, -9.9, 3.1, 0.75], [0.3, -13.4, 3.6, 0.9], [-12.2, -3, 2.7, 0.8], [12.4, -3.2, 2.9, 0.8], [-12.6, 4.6, 2.5, 0.6], [12.2, 5.4, 2.2, 0.55], [-3, 9.6, 2.6, 0.5], [6.5, 10.2, 2.4, 0.5]];
-// Wie gevallen is, zit op een reuzenblad achter de vloer verder te kijken.
-const ZITBLAD = [[-5.4, -6.7], [-1.8, -6.95], [1.8, -6.95], [5.4, -6.7]];
+// Wie gevallen is, zit op een reuzenblad achter de vloer verder te kijken. Een blad per speler.
+const ZITBLAD = { 2: [[-1.8, -6.95], [1.8, -6.95]], 3: [[-3.6, -6.8], [0, -7], [3.6, -6.8]], 4: [[-5.4, -6.7], [-1.8, -6.95], [1.8, -6.95], [5.4, -6.7]] };
 
-function bouwMoeras(THREE, b, l, r) {
+function bouwMoeras(THREE, b, l, r, { kol, rij, X, Z }) {
   const v = vormen(THREE), s = stukken(THREE), mos = new THREE.Color('#7fae45');
   BANKEN.forEach(([x, z, q, h], i) => {
     b.voeg(v.rooster(5, 22, (u, w) => { const a = w * 2 * PI, k = q * u * (1 + 0.34 * (ruis(cos(a) * 1.7 + i * 7, sin(a) * 1.7) - 0.5)); return [x + cos(a) * k, WATER - 0.4 + (h + 0.4) * (1 - u ** 3.5) + 0.1 * ruis(cos(a) * k * 1.4 + 9, sin(a) * k * 1.4), z + sin(a) * k]; }), {
@@ -137,16 +141,16 @@ function bouwMoeras(THREE, b, l, r) {
   // omgevallen boomstam met zwammen, en meerpalen met touw rond de vloer
   b.voeg(v.slang([[8.9, WATER + 0.16, 1.1], [10.6, WATER + 0.34, 1.7], [13.4, WATER + 0.5, 1.5]], [0.36, 0.42, 0.5], { nu: 8, nv: 12 }), { laag: 'schors', maat: 1, kleur: '#8a6e52', kleur2: '#4a382a', ruw: 0.95, tint: (c, p, n, _, c2) => { const t = glad(0.35, 0.8, n.y); c.lerp(mos, t); c2.lerp(mos, t * 0.7); } });
   b.voeg(v.staaf(0.36, 0.36, 0.02, 14), { pos: [8.885, WATER + 0.16, 1.1], rot: [0, 0, PI / 2], kleur: '#e3bd84', laag: 'ruis', kleur2: '#b98a55' });
-  const rx = X + 0.42, rz = Z + 0.42, palen = [];
-  for (let i = 0; i <= 6; i++) for (const k of [-1, 1]) palen.push([-rx + i * rx / 3, k * rz]);
-  for (let i = 1; i < 4; i++) for (const k of [-1, 1]) palen.push([k * rx, -rz + i * rz / 2]);
+  const rx = X + 0.42, rz = Z + 0.42, palen = [], nx = Math.round(kol * 0.75), nz = Math.round(rij * 0.8);
+  for (let i = 0; i <= nx; i++) for (const k of [-1, 1]) palen.push([-rx + i * 2 * rx / nx, k * rz]);
+  for (let i = 1; i < nz; i++) for (const k of [-1, 1]) palen.push([k * rx, -rz + i * 2 * rz / nz]);
   for (const [x, z] of palen) {
     b.voeg(v.staaf(0.15, 0.13, 1.5, 9), { pos: [x, WATER + 0.55, z], rot: [(r() - 0.5) * 0.08, r() * 3, (r() - 0.5) * 0.08], laag: 'schors', maat: 0.8, kleur: '#a27a4e', kleur2: '#5b3f26', ruw: 0.95, tint: (c, p) => { if (p.y < WATER + 0.3) c.lerp(mos, 0.6); } });
     b.voeg(v.staaf(0.135, 0.11, 0.06, 9), { pos: [x, WATER + 1.33, z], kleur: '#f0d09a', laag: 'ruis', kleur2: '#c99a62' });
     b.voeg(v.ring(0.15, 0.04, 9, 4), { pos: [x, WATER + 1.08, z], rot: [PI / 2, 0, 0], laag: 'stof', maat: 0.1, kleur: '#f1e3ba' });
   }
   const touw = (a, c) => b.voeg(v.slang([a, [(a[0] + c[0]) / 2, a[1] - 0.22, (a[2] + c[2]) / 2], c], 0.035, { nu: 5, nv: 4 }), { laag: 'stof', maat: 0.1, kleur: '#f1e3ba' });
-  for (const k of [-1, 1]) { for (let i = 0; i < 6; i++) touw([-rx + i * rx / 3, WATER + 1.08, k * rz], [-rx + (i + 1) * rx / 3, WATER + 1.08, k * rz]); for (let i = 0; i < 4; i++) touw([k * rx, WATER + 1.08, -rz + i * rz / 2], [k * rx, WATER + 1.08, -rz + (i + 1) * rz / 2]); }
+  for (const k of [-1, 1]) { for (let i = 0; i < nx; i++) touw([-rx + i * 2 * rx / nx, WATER + 1.08, k * rz], [-rx + (i + 1) * 2 * rx / nx, WATER + 1.08, k * rz]); for (let i = 0; i < nz; i++) touw([k * rx, WATER + 1.08, -rz + i * 2 * rz / nz], [k * rx, WATER + 1.08, -rz + (i + 1) * 2 * rz / nz]); }
   // reuzenpaddenstoelen: daar staat publiek op
   for (const [x, z, h, q, kl] of [[11.3, -2.6, 0.95, 1.05, '#8f79c9'], [13.1, -1.6, 0.6, 0.9, '#5f9fb5'], [10.6, -5, 0.55, 0.8, '#b488c4'], [-10.9, 4.1, 0.55, 0.85, '#8f79c9'], [-12.8, 5.4, 0.9, 1, '#5f9fb5']]) {
     b.voeg(v.slang([[0, -0.3, 0], [0.05, h * 0.5, 0], [0, h, 0]], [0.3 * q, 0.2 * q, 0.24 * q], { nu: 5, nv: 9 }), { pos: [x, WATER + 0.45, z], laag: 'vezel', maat: 0.5, kleur: '#f3e8cf', kleur2: '#c9b894' });
@@ -223,18 +227,29 @@ void main() { float x = vU.x * 3. + vZ, g = .55 + .25 * sin(x * 1.7 + uTijd * .2
   m.frustumCulled = false; m.renderOrder = 2; return m;
 }
 
+// De vloer wordt pas bij de eerste zet gebouwd: dan is bekend hoe groot hij moet zijn. Het thema staat er meteen.
 export function maakBeeld(THREE, scene) {
-  const thema = zetThema(THREE, scene, THEMA), groep = new THREE.Group(), v = vormen(THREE), r = toeval(12), poppen = new Map(), o = new THREE.Object3D(), kleur = new THREE.Color(), rood = new THREE.Color('#ff4a33');
+  const thema = zetThema(THREE, scene, THEMA);
+  let binnen = null;
+  return {
+    zet(staat) { (binnen ??= bouwBeeld(THREE, scene, staat.spelers.length)).zet(staat); },
+    weg() { thema.weg(); binnen?.weg(); },
+  };
+}
+
+function bouwBeeld(THREE, scene, aantal) {
+  const maat = veld(aantal), { kol, rij } = maat, zitblad = ZITBLAD[aantal];
+  const groep = new THREE.Group(), v = vormen(THREE), r = toeval(12), poppen = new Map(), o = new THREE.Object3D(), kleur = new THREE.Color(), rood = new THREE.Color('#ff4a33'), grauw = new THREE.Color('#7d6e66');
   scene.add(groep);
   const b = new Bouwer(THREE), l = new Bouwer(THREE), fx = maakEffecten(THREE);
-  bouwMoeras(THREE, b, l, r);
-  groep.add(maakWater(THREE, { diep: '#12352f', ondiep: '#467a55', schuim: '#9db583', y: WATER, oevers: [...BANKEN.map(([x, z, q]) => [x, z, q * 0.97]), ...ZITBLAD.map(([x, z]) => [x, z, 0.85])] }),
+  bouwMoeras(THREE, b, l, r, maat);
+  groep.add(maakWater(THREE, { diep: '#12352f', ondiep: '#467a55', schuim: '#9db583', y: WATER, oevers: [...BANKEN.map(([x, z, q]) => [x, z, q * 0.97]), ...zitblad.map(([x, z]) => [x, z, 0.85])] }),
     maakHorizon(THREE, 'bomen', { kleur: '#4e7a5a', kleur2: '#7fa070', straal: 52, hoogte: 7, y: WATER, zaad: 3 }), b.mesh(), l.mesh({ dubbel: true }), fx.mesh);
 
   // palen onder de tegels: die blijven staan, zodat je een gat als gat ziet
-  const plek = Array.from({ length: KOL * RIJ }, (_, i) => midden(i)), paal = new Bouwer(THREE);
+  const plek = Array.from({ length: kol * rij }, (_, i) => midden(i, aantal)), paal = new Bouwer(THREE);
   paal.voeg(v.staaf(0.17, 0.15, 1.5, 8), { pos: [0, -1.1, 0], laag: 'schors', maat: 0.8, kleur: '#6f5236', kleur2: '#3f2c1b', ruw: 1 }).voeg(v.ring(0.17, 0.05, 7, 3), { pos: [0, -0.55, 0], rot: [PI / 2, 0, 0], laag: 'stof', maat: 0.1, kleur: '#b8a778' });
-  const VLOER = ['#f7cf8f', '#e0a660'], tint = (i) => VLOER[((i % KOL) + Math.floor(i / KOL)) % 2];
+  const VLOER = ['#f7cf8f', '#e0a660'], tint = (i) => VLOER[((i % kol) + Math.floor(i / kol)) % 2];
   const tegels = strooi(THREE, bouwTegel(THREE), plek.map((p, i) => [p.x, 0, p.z, 1, 0, tint(i)])), barsten = strooi(THREE, bouwBarst(THREE), plek.map(() => [0, -9, 0, 0]), { schaduw: false, dubbel: true });
   const palen = strooi(THREE, paal.geo(), plek.map((p) => [p.x, 0, p.z]), { schaduw: false });
   groep.add(palen, tegels, barsten);
@@ -246,7 +261,7 @@ export function maakBeeld(THREE, scene) {
   const vlieg = strooi(THREE, new Bouwer(THREE).voeg(v.bol(0.075, 6, 4), { kleur: '#e2f23a', gloei: 1.5 }).geo(), Array.from({ length: 34 }, () => [0, 0, 0]), { schaduw: false });
   const drijver = (x, z, i) => WATER + 0.05 + sin(klok.tijd.value * 1.1 + i * 1.7) * 0.025;
   const bladeren = strooi(THREE, bouwLelie(THREE), lelies.map(([x, z, m], i) => [x, WATER + 0.05, z, m * 1.15, i * 1.9]), { dubbel: true, schaduw: false });
-  const zit = strooi(THREE, bouwLelie(THREE, true), ZITBLAD.map(([x, z], i) => [x, WATER + 0.1, z, 2.05, 2.2 + i * 0.5]), { dubbel: true });
+  const zit = strooi(THREE, bouwLelie(THREE, true), zitblad.map(([x, z], i) => [x, WATER + 0.1, z, 2.05, 2.2 + i * 0.5]), { dubbel: true });
   const kijk = (x, z) => atan2(-x, -z), brugY = (x) => { const t = (x + 5.9) / 11.6; return WATER + 1.24 - 1.8 * t * (1 - t); };
   groep.add(strooi(THREE, bouwRiet(THREE), riet.map(([x, z], i) => [x, WATER - 0.1, z, 0.85 + r() * 0.35, i * 1.3]), { dubbel: true }), bladeren, zit, kikkers, libellen, vlieg,
     maakPubliek(THREE, [...[-4.4, -2.9, -1.3, 0.3, 2.1, 3.9].map((x) => [x, brugY(x), -9.65 + r() * 0.2, 1 + r() * 0.2, kijk(x, -9.6) * 0.5]), [-6.4, WATER + 1.25, -8.5, 1.05, 0.5], [-8.8, WATER + 1.25, -8.5, 1, 0.6], [6.3, WATER + 1.25, -8.7, 1, -0.4], [8.6, WATER + 1.25, -8.8, 1.1, -0.6], [-11.2, WATER + 1.25, -2.3, 1, 1.2],
@@ -254,28 +269,28 @@ export function maakBeeld(THREE, scene) {
     maakSlierten(THREE, [[-10.5, -0.7, -7.3, 9, 2.4], [10.5, -0.7, -7.6, 9, 2.4], [0, -0.6, -11.3, 15, 2.6], [-13.2, -0.7, 1.4, 6, 2.6], [13.3, -0.7, -0.2, 6, 2.4], [1, -0.8, 8, 12, 2], [-16, 0.2, -13, 14, 4], [16, 0.2, -13.5, 14, 4]]));
 
   const zetPlek = (m, i, x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => { o.position.set(x, y, z); o.rotation.set(rx, ry, rz, 'YXZ'); o.scale.setScalar(s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.instanceMatrix.needsUpdate = true; };
-  const was = new Array(KOL * RIJ).fill(0), sinds = new Array(KOL * RIJ).fill(-99), nat = new Array(KOL * RIJ).fill(true), duur = new Array(KOL * RIJ).fill(WIEBEL);   // vorige waarde, moment van wegvallen of terugkomen, al geplonsd, lengte van de waarschuwing
-  let bubbel = 0, gloei = 0, gejuicht = false;
+  const sinds = new Array(kol * rij).fill(null), nat = new Array(kol * rij).fill(false);   // moment van instorten, al geplonsd
+  let gloei = 0, gejuicht = false;
 
-  function zetTegel(i, v0, t, tik) {
-    const p = plek[i], dwars = (i % KOL + Math.floor(i / KOL)) % 2 ? PI / 2 : 0;
-    if (v0 < 0 && was[i] >= 0) { sinds[i] = t; nat[i] = false; fx.spuit('snipper', p.x, 0, p.z, { n: 7, kleur: ['#e9b877', '#a87443', '#6d9c3c'], snel: 1.8, omhoog: 3, val: 9, duur: 0.7, maat: 0.2, spreid: 0.6 }); }
-    if (v0 >= 0 && was[i] < 0) { sinds[i] = t; fx.spuit('druppel', p.x, -0.1, p.z, { n: 10, kleur: ['#e3f4c8', '#9fc78a'], snel: 1.6, omhoog: 2.4, val: 9, duur: 0.6, maat: 0.14, spreid: 0.7 }); }
-    if (v0 > 0 && was[i] <= 0) duur[i] = Math.max(WIEBEL, v0 - t);
-    was[i] = v0;
-    const na = t - sinds[i];
-    zetPlek(palen, i, p.x, v0 < 0 ? -0.42 * glad(0, 0.3, na) : -0.42 * glad(0.3, 0, na), p.z);   // de paal veert mee omlaag, zodat hij nooit door de tegel steekt
-    if (v0 < 0) {
-      const y = na < 0.28 ? -14 * na * na : WATER - (na - 0.28) * 1.1;   // vallen, plons, langzaam zinken
+  // Drie standen in één oogopslag: heel hout, vergrijsd met barsten, rood en wiebelend.
+  function zetTegel(i, w, t) {
+    const p = plek[i], dwars = (i % kol + Math.floor(i / kol)) % 2 ? PI / 2 : 0;
+    if (w >= 1) {
+      if (sinds[i] === null) { sinds[i] = t; fx.spuit('snipper', p.x, 0, p.z, { n: 7, kleur: ['#e9b877', '#a87443', '#6d9c3c'], snel: 1.8, omhoog: 3, val: 9, duur: 0.7, maat: 0.2, spreid: 0.6 }); }
+      const na = t - sinds[i], y = na < 0.28 ? -14 * na * na : WATER - (na - 0.28) * 1.1;   // vallen, plons, langzaam zinken
+      zetPlek(palen, i, p.x, -0.42 * glad(0, 0.3, na), p.z);   // de paal veert mee omlaag, zodat hij nooit door de tegel steekt
       zetPlek(tegels, i, p.x, y, p.z, na * 0.9, dwars, na * (i % 2 ? 0.7 : -0.7), na < 1 ? 1 : 0); zetPlek(barsten, i, 0, -9, 0, 0, 0, 0, 0);
       if (!nat[i] && na > 0.26) { nat[i] = true; fx.spuit('druppel', p.x, WATER + 0.1, p.z, { n: 14, kleur: ['#eef7cf', '#a8cf95'], snel: 2, omhoog: 4.4, val: 11, duur: 0.8, maat: 0.17, spreid: 0.6 }); fx.spuit('ring', p.x, WATER + 0.06, p.z, { n: 1, kleur: '#eef7cf', snel: 0, omhoog: 0, val: 0, duur: 1.2, maat: 2, spreid: 0 }); }
-      if (tik && v0 !== NOOIT && -v0 - t < 0.7) fx.spuit('druppel', p.x, WATER + 0.05, p.z, { n: 2, kleur: '#d8efb6', snel: 0.5, omhoog: 1.3, val: 4, duur: 0.5, maat: 0.16, spreid: 0.6 });   // belletjes: hij komt zo terug
       return;
     }
-    const d = v0 > 0 ? klem(1 - (v0 - t) / duur[i], 0, 1) : 0, op = klem(na / 0.3, 0, 1), y = (1 - op) * -0.7 + sin(op * PI) * 0.1;
-    const a = d ? 0.015 + d * d * 0.095 : 0, rx = sin(t * 38 + i) * a, rz = sin(t * 31 + i * 2) * a;
-    zetPlek(tegels, i, p.x, y - d * 0.1, p.z, rx, dwars, rz); tegels.setColorAt(i, kleur.set(tint(i)).lerp(rood, d ? 0.22 + d * 0.73 : 0));
-    zetPlek(barsten, i, p.x, d ? y - d * 0.1 : -9, p.z, dwars ? rz : rx, 0, dwars ? -rx : rz, d ? glad(0, 0.75, d) * 0.85 + 0.2 : 0);
+    sinds[i] = null; nat[i] = false;
+    const zwak = w >= VERZWAKT, d = w >= BIJNA ? (w - BIJNA) / (1 - BIJNA) : 0, op = w >= BIJNA;
+    const a = op ? 0.035 + d * 0.07 : 0, rx = sin(t * 38 + i) * a, rz = sin(t * 31 + i * 2) * a, y = op ? -0.06 - d * 0.06 : zwak ? -0.03 : 0;
+    zetPlek(palen, i, p.x, 0, p.z);
+    zetPlek(tegels, i, p.x, y, p.z, rx, dwars, rz);
+    tegels.setColorAt(i, op ? kleur.set(tint(i)).lerp(rood, 0.8 + d * 0.2) : zwak ? kleur.set(tint(i)).lerp(grauw, 0.55) : kleur.set(tint(i)));
+    zetPlek(barsten, i, p.x, zwak ? y : -9, p.z, dwars ? rz : rx, 0, dwars ? -rx : rz, op ? 0.9 + d * 0.15 : zwak ? 0.65 : 0);
+    barsten.setColorAt(i, kleur.set(op ? '#ffffff' : '#6a5444'));   // verzwakt: doffe barsten, nog niet gloeiend
   }
   function nieuwePop(s) {
     const houder = new THREE.Group(), figuur = maakFiguur(s.figuur, THREE), ring = spelerRing(THREE, figuurInfo(s.figuur).kleur);
@@ -285,8 +300,8 @@ export function maakBeeld(THREE, scene) {
 
   return {
     zet(staat) {
-      const t = staat.t, k = klok.tijd.value, voorbij = t > 0 && klaar(staat), tik = k > bubbel; if (tik) bubbel = k + 0.07;
-      staat.tegels.forEach((w, i) => zetTegel(i, w, t, tik)); tegels.instanceColor.needsUpdate = true;
+      const t = staat.t, k = klok.tijd.value, voorbij = t > 0 && klaar(staat);
+      staat.tegels.forEach((w, i) => zetTegel(i, w, t)); tegels.instanceColor.needsUpdate = barsten.instanceColor.needsUpdate = true;
       staat.spelers.forEach((s, i) => {
         if (!poppen.has(s.id)) poppen.set(s.id, nieuwePop(s));
         const p = poppen.get(s.id), h = p.houder, na = s.uit ? t - s.uitT : 0, zitten = s.uit && (na > 1.15 || voorbij && na > 0.6);
@@ -295,7 +310,7 @@ export function maakBeeld(THREE, scene) {
           if (hypot(dx, dz) > 0.02) { const d = atan2(dx, dz) - h.rotation.y; h.rotation.y += atan2(sin(d), cos(d)) * 0.4; }
           stand(p.figuur, voorbij ? 'juich' : '');
         } else if (zitten) {
-          const [x, z] = ZITBLAD[i]; if (!p.zit) { p.zit = true; fx.spuit('druppel', x, WATER + 0.3, z, { n: 14, kleur: ['#eef7cf', '#a8cf95'], snel: 1.6, omhoog: 3.4, val: 9, duur: 0.8, maat: 0.16, spreid: 0.5 }); }
+          const [x, z] = zitblad[i]; if (!p.zit) { p.zit = true; fx.spuit('druppel', x, WATER + 0.3, z, { n: 14, kleur: ['#eef7cf', '#a8cf95'], snel: 1.6, omhoog: 3.4, val: 9, duur: 0.8, maat: 0.16, spreid: 0.5 }); }
           h.position.set(x, WATER + 0.16 + sin(k * 1.1 + i) * 0.03, z); h.rotation.set(0, atan2(-x, -z) * 0.6, 0); stand(p.figuur, 'baal');
         } else {
           h.position.y = 1.2 * na - 11 * na * na; stand(p.figuur, 'val');
@@ -311,6 +326,6 @@ export function maakBeeld(THREE, scene) {
       kikkerBlad.forEach((n, i) => { const [x, z] = lelies[n], f = (k * 0.45 + i * 0.37) % 1, hup = f < 0.18 ? sin(f / 0.18 * PI) : 0; zetPlek(kikkers, i, x + 0.1, WATER + 0.08 + hup * 0.5, z, -hup * 0.25, atan2(-x, -z) + sin(k * 0.2 + i) * 0.5, 0, 1.15 + 0.03 * sin(k * 5 + i)); });
       lelies.forEach(([x, z, m], i) => zetPlek(bladeren, i, x, drijver(x, z, i), z, sin(k * 0.9 + i) * 0.03, i * 1.9, cos(k * 0.8 + i) * 0.03, m * 1.15));
     },
-    weg() { thema.weg(); ruimOp(groep); poppen.clear(); },
+    weg() { ruimOp(groep); poppen.clear(); },
   };
 }

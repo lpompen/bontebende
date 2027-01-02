@@ -7,7 +7,7 @@
 //
 // Berichten (JSON):
 //   gast -> gastheer   { t:'hallo', naam, figuur } · { t:'kies', figuur } · { t:'in', x, y, a, n } (n: drukken sinds het vorige)
-//   gastheer -> gast   { t:'lobby', jij, spelers:[{plek,naam,figuur}] } · { t:'vol' }
+//   gastheer -> gast   { t:'lobby', jij, aantal, spelers:[{plek,naam,figuur}] } · { t:'vol' }
 //                      { t:'start', jij, spelers } · { t:'spel', d } (d: vrij, van de gastheer)
 //   beide kanten       { t:'ping' } elke seconde: een dichtgeklapt tabblad meldt zichzelf niet
 // plek 0 = gastheer, 1..3 = gasten; speler-id = 'p' + (plek + 1).
@@ -93,13 +93,14 @@ async function haalRuimte() {
 // ruimteVast (alleen ontwikkelen/test): vaste code, dan wordt het internetadres niet opgevraagd.
 export function maakNet(cb, ruimteVast = '') {
   let sessie = 0; // elke stop() maakt oude callbacks onschadelijk
-  let peers = [], gastheer = false, bezig = false, hc = null, ik = -1, lobbySpelers = [], timer = 0, gezien = false, gemeld = false, zoeker = null;
+  let peers = [], gastheer = false, bezig = false, hc = null, ik = -1, lobbySpelers = [], aantal = 4, timer = 0, gezien = false, gemeld = false, zoeker = null;
   const kamer = maakKamer(), gasten = new Map(); // peer-id -> verbinding
   const knoppen = new Map(); // plek -> { x, y, actie, n: drukken nog uit te spelen, vorige, op: laatst gehoord (ms) }
   const NIEUWE_KNOP = () => ({ ...NUL, n: 0, vorige: false, op: performance.now() });
   let opGast = 0; // gast: laatst iets van de gastheer gehoord (ms)
 
-  const info = () => ({ gastheer, ik, spelers: gastheer ? kamer.spelers() : lobbySpelers });
+  // aantal: zoveel spelers in totaal wil de gastheer (computers vullen aan).
+  const info = () => ({ gastheer, ik, aantal, spelers: gastheer ? kamer.spelers() : lobbySpelers });
   const veilig = (c, msg) => { if (c && c.open) { try { c.send(msg); } catch { /* verbinding weg */ } } };
 
   function stop() {
@@ -111,7 +112,7 @@ export function maakNet(cb, ruimteVast = '') {
 
   // ---- gastheer ----
   function lobbyNaarAllen(toon = false) {
-    for (const [p, c] of gasten) veilig(c, { t: 'lobby', jij: kamer.plekVan(p), spelers: kamer.spelers(), toon });
+    for (const [p, c] of gasten) veilig(c, { t: 'lobby', jij: kamer.plekVan(p), aantal, spelers: kamer.spelers(), toon });
     cb.lobby(info(), toon);
   }
   function vanGast(c, d) {
@@ -183,6 +184,7 @@ export function maakNet(cb, ruimteVast = '') {
       if (!spelers.some((q) => q.plek === d.jij) || (d.t === 'start' && !gezien)) return;
       clearTimeout(timer); gezien = true;
       ik = d.jij; lobbySpelers = spelers;
+      if (d.t === 'lobby') aantal = [2, 3, 4].includes(d.aantal) ? d.aantal : 4;
       if (d.t === 'lobby') cb.lobby(info(), !!d.toon); else cb.start({ spelers, jij: ik });
     } else if (d.t === 'spel') { if (gezien) cb.spel(d.d); }
     else if (d.t === 'vol') { stop(); cb.fout('Dit spel zit al vol of is al begonnen.'); }
@@ -222,6 +224,8 @@ export function maakNet(cb, ruimteVast = '') {
     zoek, maak, meld, stop, info,
     get actief() { return peers.length > 0; },
     get gastheer() { return gastheer; },
+    // Gastheer: het gekozen aantal spelers; mag ook voor maak().
+    zetAantal(n) { aantal = n; if (gastheer && !bezig) lobbyNaarAllen(); },
     // Eigen figuur wisselen in de wachtkamer.
     kies(figuur) { if (gastheer) { kamer.kies('gastheer', figuur); lobbyNaarAllen(); } else veilig(hc, { t: 'kies', figuur }); },
     // Gast: eigen invoer (invoer.neemNet) naar de gastheer (ongeveer 30 keer per seconde, en direct bij een druk).
